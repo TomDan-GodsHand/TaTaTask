@@ -28,12 +28,12 @@ public sealed partial class ExternalApiTests
     }
 
     [Theory]
-    [InlineData(null, "light", "跟随系统设置", "#10c8a3")]
-    [InlineData("tatatask_theme=light; tatatask_dark=1", "light", "日间模式", "#10c8a3")]
-    [InlineData("tatatask_theme=dark; tatatask_dark=0", "dark", "夜间模式", "#2ed9b8")]
-    [InlineData("tatatask_theme=auto; tatatask_dark=1", "dark", "跟随系统设置", "#2ed9b8")]
+    [InlineData(null, "light", "跟随系统设置", "rgba(16,200,163,1)")]
+    [InlineData("tatatask_theme=light; tatatask_dark=1", "light", "日间模式", "rgba(16,200,163,1)")]
+    [InlineData("tatatask_theme=dark; tatatask_dark=0", "dark", "夜间模式", "rgba(46,217,184,1)")]
+    [InlineData("tatatask_theme=auto; tatatask_dark=1", "dark", "跟随系统设置", "rgba(46,217,184,1)")]
     public async Task Layout_prerenders_matching_theme_icon_and_palette_from_cookie(
-        string? cookie, string expectedThemeAttr, string expectedLabelFragment, string expectedPrimaryHex)
+        string? cookie, string expectedThemeAttr, string expectedLabelFragment, string expectedPrimaryCss)
     {
         using var client = fixture.Client();
         if (cookie is not null)
@@ -43,11 +43,11 @@ public sealed partial class ExternalApiTests
 
         var response = await client.GetAsync("/login");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var html = await response.Content.ReadAsStringAsync();
+        var html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
 
         Assert.Contains($"data-theme=\"{expectedThemeAttr}\"", html);
         Assert.Contains($"data-bs-theme=\"{expectedThemeAttr}\"", html);
         Assert.Contains(expectedLabelFragment, html);
-        Assert.Contains(expectedPrimaryHex, html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(expectedPrimaryCss, html, StringComparison.OrdinalIgnoreCase);
     }
 }
