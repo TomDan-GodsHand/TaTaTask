@@ -373,6 +373,54 @@ public sealed partial class ExternalApiTests
     }
 
     [Fact]
+    public async Task Switching_untouched_rule_between_pick_and_generate_syncs_today_entry()
+    {
+        using var client = fixture.Client(fixture.Writer);
+        var tag = "sync-" + Guid.NewGuid().ToString("N");
+        var rule = (await (await client.PostAsJsonAsync("/api/v1/schedule/rules", new
+        {
+            title = "抽卡", mode = "pick", daysOfWeek = 127, startTime = "17:30", endTime = "18:00", tags = new[] { tag },
+        })).Content.ReadFromJsonAsync<ScheduleRuleApiDto>())!;
+
+        var first = (await client.GetFromJsonAsync<TodayScheduleApiDto>("/api/v1/schedule/today"))!;
+        var pending = Assert.Single(first.Entries, e => e.RuleId == rule.Id);
+        Assert.Equal("pending", pending.State);
+        Assert.Null(pending.TaskId);
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync($"/api/v1/schedule/rules/{rule.Id}", new
+        {
+            mode = "generate", steps = new[] { "抽卡", "日常" },
+        })).StatusCode);
+
+        var generated = (await client.GetFromJsonAsync<TodayScheduleApiDto>("/api/v1/schedule/today"))!;
+        var scheduled = Assert.Single(generated.Entries, e => e.RuleId == rule.Id);
+        Assert.Equal("scheduled", scheduled.State);
+        Assert.NotNull(scheduled.TaskId);
+        Assert.Equal(new[] { "抽卡", "日常" }, scheduled.Steps.Select(s => s.Title).ToArray());
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync($"/api/v1/schedule/rules/{rule.Id}", new
+        {
+            steps = new[] { "抽卡", "日常", "领奖" },
+        })).StatusCode);
+
+        var synced = (await client.GetFromJsonAsync<TodayScheduleApiDto>("/api/v1/schedule/today"))!;
+        var updatedEntry = Assert.Single(synced.Entries, e => e.RuleId == rule.Id);
+        Assert.Equal(new[] { "抽卡", "日常", "领奖" }, updatedEntry.Steps.Select(s => s.Title).ToArray());
+
+        var generatedTaskId = updatedEntry.TaskId!.Value;
+        Assert.Equal(HttpStatusCode.OK, (await client.PatchAsJsonAsync($"/api/v1/schedule/rules/{rule.Id}", new
+        {
+            mode = "pick",
+        })).StatusCode);
+
+        var reverted = (await client.GetFromJsonAsync<TodayScheduleApiDto>("/api/v1/schedule/today"))!;
+        var revertedEntry = Assert.Single(reverted.Entries, e => e.RuleId == rule.Id);
+        Assert.Equal("pending", revertedEntry.State);
+        Assert.Null(revertedEntry.TaskId);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/v1/tasks/{generatedTaskId}")).StatusCode);
+    }
+
+    [Fact]
     public async Task Pick_uses_exact_tags_and_only_scheduled_steps_advance_today()
     {
         using var client = fixture.Client(fixture.Writer);

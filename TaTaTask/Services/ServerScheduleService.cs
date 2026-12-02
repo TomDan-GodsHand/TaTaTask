@@ -166,19 +166,98 @@ public class ServerScheduleService : IScheduleService
         var now = DateTime.UtcNow;
         var ruleById = rules.ToDictionary(r => r.Id);
         var dirty = false;
+        int? nextSort = null;
 
-        // 规则改了时段 → 把今天**还没动过**的条目同步成新时间；
-        // 已经推进过（勾过步骤 / 任务已开始 / 已完成）的条目保留当时的时间，不改历史事实。
+        async Task<int> AllocateSortOrderAsync()
+        {
+            nextSort ??= await _db.TodoItems
+                .Where(t => t.UserId == Uid && t.Status == TodoStatus.NotStarted)
+                .Select(t => (int?)t.SortOrder).MaxAsync() ?? 0;
+            nextSort = nextSort.Value + 1;
+            return nextSort.Value;
+        }
+
+        // 规则改了时段 / 模式 / 生成模板 → 把今天**还没动过**的条目同步成最新配置；
+        // 已经推进过（勾过步骤 / 任务已开始 / 已完成 / 已跳过）的条目保留当时的事实，不改历史。
         foreach (var entry in existingEntries)
         {
             if (entry.RuleId is not { } rid || !ruleById.TryGetValue(rid, out var rule)) continue;
-            if (entry.StartTime == rule.StartTime && entry.EndTime == rule.EndTime) continue;
             if (!IsUntouched(entry)) continue;
 
-            entry.StartTime = rule.StartTime;
-            entry.EndTime = rule.EndTime;
-            entry.UpdatedAt = now;
-            dirty = true;
+            if (entry.StartTime != rule.StartTime || entry.EndTime != rule.EndTime)
+            {
+                entry.StartTime = rule.StartTime;
+                entry.EndTime = rule.EndTime;
+                entry.UpdatedAt = now;
+                dirty = true;
+            }
+
+            if (rule.Mode == ScheduleRuleMode.Generate)
+            {
+                if (entry.State == ScheduleEntryState.Pending && entry.TodoItem is null && !entry.IsTaskDeleted)
+                {
+                    PopulateGeneratedTask(entry, rule, await AllocateSortOrderAsync(), now);
+                    entry.UpdatedAt = now;
+                    dirty = true;
+                }
+                else if (entry.State == ScheduleEntryState.Scheduled
+                    && entry.TodoItem is { } genTask
+                    && genTask.SourceRuleId == rid
+                    && genTask.UpdatedAt < rule.UpdatedAt
+                    && genTask.Steps.All(s => !s.IsCompleted))
+                {
+                    var normTags = TagUtil.Normalize(rule.Tags);
+                    var tplTitles = rule.Steps.OrderBy(s => s.SortOrder).Select(s => s.Title).ToList();
+                    var curTitles = genTask.Steps.OrderBy(s => s.SortOrder).Select(s => s.Title).ToList();
+
+                    if (genTask.Title != rule.Title || genTask.Tags != normTags)
+                    {
+                        genTask.Title = rule.Title;
+                        genTask.Tags = normTags;
+                        genTask.UpdatedAt = now;
+                        entry.TitleSnapshot = rule.Title;
+                        entry.UpdatedAt = now;
+                        dirty = true;
+                    }
+
+                    if (!curTitles.SequenceEqual(tplTitles))
+                    {
+                        _db.ScheduleEntrySteps.RemoveRange(entry.Steps);
+                        _db.TodoSteps.RemoveRange(genTask.Steps);
+                        entry.Steps.Clear();
+                        genTask.Steps.Clear();
+
+                        var order = 0;
+                        foreach (var title in tplTitles)
+                        {
+                            var step = new TodoStep { UserId = Uid, Title = title, SortOrder = ++order };
+                            genTask.Steps.Add(step);
+                            entry.Steps.Add(new ScheduleEntryStep { TodoStep = step, SortOrder = order });
+                        }
+
+                        genTask.UpdatedAt = now;
+                        entry.UpdatedAt = now;
+                        dirty = true;
+                    }
+                }
+            }
+            else if (rule.Mode == ScheduleRuleMode.Pick
+                && entry.State == ScheduleEntryState.Scheduled
+                && entry.TodoItem is { } autoTask
+                && autoTask.SourceRuleId == rid
+                && autoTask.Steps.All(s => !s.IsCompleted))
+            {
+                _db.ScheduleEntrySteps.RemoveRange(entry.Steps);
+                _db.TodoItems.Remove(autoTask);
+                entry.Steps.Clear();
+                entry.TodoItem = null;
+                entry.TodoItemId = null;
+                entry.TitleSnapshot = null;
+                entry.IsTaskDeleted = false;
+                entry.State = ScheduleEntryState.Pending;
+                entry.UpdatedAt = now;
+                dirty = true;
+            }
         }
 
         var missing = rules.Where(r => existingEntries.All(e => e.RuleId != r.Id)).ToList();
@@ -187,10 +266,6 @@ public class ServerScheduleService : IScheduleService
             if (dirty) await _db.SaveChangesAsync();
             return;
         }
-
-        var maxSort = await _db.TodoItems
-            .Where(t => t.UserId == Uid && t.Status == TodoStatus.NotStarted)
-            .Select(t => (int?)t.SortOrder).MaxAsync() ?? 0;
 
         foreach (var rule in missing)
         {
@@ -207,30 +282,7 @@ public class ServerScheduleService : IScheduleService
 
             if (rule.Mode == ScheduleRuleMode.Generate)
             {
-                // 自动生成一张看板卡（带规则标签 + 步骤模板），再排进该时段
-                var task = new TodoItem
-                {
-                    UserId = Uid,
-                    Title = rule.Title,
-                    Tags = TagUtil.Normalize(rule.Tags),
-                    Status = TodoStatus.NotStarted,
-                    SourceRuleId = rule.Id,
-                    SortOrder = ++maxSort,
-                    CreatedAt = now,
-                    UpdatedAt = now,
-                };
-
-                var order = 0;
-                foreach (var tpl in rule.Steps.OrderBy(s => s.SortOrder))
-                {
-                    var step = new TodoStep { UserId = Uid, Title = tpl.Title, SortOrder = ++order };
-                    task.Steps.Add(step);
-                    entry.Steps.Add(new ScheduleEntryStep { TodoStep = step, SortOrder = order });
-                }
-
-                entry.TodoItem = task;
-                entry.TitleSnapshot = task.Title;
-                entry.State = ScheduleEntryState.Scheduled;
+                PopulateGeneratedTask(entry, rule, await AllocateSortOrderAsync(), now);
             }
             else
             {
@@ -241,6 +293,34 @@ public class ServerScheduleService : IScheduleService
         }
 
         await _db.SaveChangesAsync();
+    }
+
+    private void PopulateGeneratedTask(ScheduleEntry entry, ScheduleRule rule, int sortOrder, DateTime now)
+    {
+        // 自动生成一张看板卡（带规则标签 + 步骤模板），再排进该时段
+        var task = new TodoItem
+        {
+            UserId = Uid,
+            Title = rule.Title,
+            Tags = TagUtil.Normalize(rule.Tags),
+            Status = TodoStatus.NotStarted,
+            SourceRuleId = rule.Id,
+            SortOrder = sortOrder,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+
+        var order = 0;
+        foreach (var tpl in rule.Steps.OrderBy(s => s.SortOrder))
+        {
+            var step = new TodoStep { UserId = Uid, Title = tpl.Title, SortOrder = ++order };
+            task.Steps.Add(step);
+            entry.Steps.Add(new ScheduleEntryStep { TodoStep = step, SortOrder = order });
+        }
+
+        entry.TodoItem = task;
+        entry.TitleSnapshot = task.Title;
+        entry.State = ScheduleEntryState.Scheduled;
     }
 
     /// <summary>今天的条目是否「没动过」：没完成、没跳过、没勾过步骤、任务也还没开始。</summary>
