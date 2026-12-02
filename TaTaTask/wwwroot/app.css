@@ -162,7 +162,7 @@ h1:focus {
     gap: 2px;
     padding: 6px 4px;
     font-size: .875rem;
-    color: #1B4332;
+    color: var(--mud-palette-appbar-text);
     user-select: none;
     -webkit-user-select: none;
 }
@@ -188,7 +188,7 @@ h1:focus {
     min-width: 140px;
     padding: 4px 0;
     border-radius: 8px;
-    background: #FFFFFF;
+    background: var(--mud-palette-surface);
 }
 
 @media (max-width: 768px) {
@@ -275,7 +275,7 @@ h1:focus {
     width: 100%;
     height: 56px;
     border-radius: 0 !important;
-    background-color: #FFFFFF !important;
+    background-color: var(--mud-palette-appbar-background) !important;
     border-top: 1px solid var(--mud-palette-lines-default);
 }
 
@@ -803,4 +803,46 @@ h1:focus {
     .week-grid-body {
         max-height: 52vh;
     }
+}
+
+/* ==================== 主题适配（夜间模式细节） ==================== */
+
+.feedback-reply {
+    background-color: #f0f7f4;
+}
+
+[data-theme="dark"] .feedback-reply {
+    background-color: rgba(46, 217, 184, 0.1);
+}
+
+[data-theme="dark"] .kanban-lane-frozen::before {
+    filter: invert(1) hue-rotate(180deg);
+    mix-blend-mode: screen;
+    opacity: 0.45;
+}
+
+[data-theme="dark"] .kanban-lane-cards .mud-card {
+    border-color: var(--mud-palette-lines-default);
+}
+
+[data-theme="dark"] .lane-dot:not(.active) {
+    background: rgba(255, 255, 255, 0.25);
+}
+
+[data-theme="dark"] .flow-track,
+[data-theme="dark"] .dist-track {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="dark"] .overdue-item,
+[data-theme="dark"] .aging-item {
+    border-color: var(--mud-palette-lines-default);
+}
+
+[data-theme="dark"] .week-day-head.is-today {
+    background: rgba(255, 255, 255, 0.05);
+}
+
+[data-theme="dark"] .week-col:hover {
+    background-color: rgba(255, 255, 255, 0.025);
 }

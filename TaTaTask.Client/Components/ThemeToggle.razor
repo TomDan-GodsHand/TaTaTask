@@ -1,0 +1,144 @@
+@implements IAsyncDisposable
+@using TaTaTask.Client.Theme
+@inject IJSRuntime JS
+
+<MudThemeProvider Theme="@AppTheme.Theme" IsDarkMode="@_isDarkMode" />
+<MudIconButton Icon="@CurrentIcon"
+               Color="Color.Inherit"
+               OnClick="CycleModeAsync"
+               title="@CurrentTitle"
+               aria-label="@CurrentTitle" />
+
+@code {
+    private const string AutoModeIcon =
+        "<path d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M10.85 4h2.3L19 20h-2.6l-1.375-4h-6.05L7.6 20H5L10.85 4zm-1.12 9.8h4.54L12 7.2l-2.27 6.6z\"/>";
+
+    [Parameter]
+    public string InitialMode { get; set; } = "auto";
+
+    [Parameter]
+    public bool InitialDarkMode { get; set; }
+
+    private ThemeMode _mode = ThemeMode.Auto;
+    private bool _systemIsDark;
+    private bool _isDarkMode;
+    private bool _initialized;
+    private DotNetObjectReference<ThemeToggle>? _dotNetRef;
+    private int _subscriptionId = -1;
+
+    private string CurrentIcon => _mode switch
+    {
+        ThemeMode.Light => Icons.Material.Filled.LightMode,
+        ThemeMode.Dark => Icons.Material.Filled.DarkMode,
+        _ => AutoModeIcon,
+    };
+
+    private string CurrentTitle => _mode switch
+    {
+        ThemeMode.Light => "日间模式（点击切换为夜间模式）",
+        ThemeMode.Dark => "夜间模式（点击切换为跟随系统设置）",
+        _ => "跟随系统设置（点击切换为日间模式）",
+    };
+
+    protected override void OnInitialized()
+    {
+        if (_initialized) return;
+        _initialized = true;
+        _mode = AppTheme.ParseMode(InitialMode);
+        _systemIsDark = InitialDarkMode;
+        _isDarkMode = AppTheme.ResolveIsDark(_mode, _systemIsDark);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        try
+        {
+            _dotNetRef = DotNetObjectReference.Create(this);
+            var state = await JS.InvokeAsync<JsThemeState>("window.tatataskTheme.subscribe", _dotNetRef);
+            _subscriptionId = state.SubscriptionId;
+            var resolvedMode = AppTheme.ParseMode(state.Mode);
+            var resolvedDark = AppTheme.ResolveIsDark(resolvedMode, state.SystemDark);
+            var changed = resolvedMode != _mode || resolvedDark != _isDarkMode || state.SystemDark != _systemIsDark;
+
+            _mode = resolvedMode;
+            _systemIsDark = state.SystemDark;
+            _isDarkMode = resolvedDark;
+
+            if (changed)
+            {
+                StateHasChanged();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task CycleModeAsync()
+    {
+        _mode = AppTheme.NextMode(_mode);
+        _isDarkMode = AppTheme.ResolveIsDark(_mode, _systemIsDark);
+
+        try
+        {
+            var state = await JS.InvokeAsync<JsThemeState>("window.tatataskTheme.setMode", AppTheme.ToKey(_mode));
+            _systemIsDark = state.SystemDark;
+            _isDarkMode = AppTheme.ResolveIsDark(_mode, _systemIsDark);
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    [JSInvokable]
+    public Task OnExternalThemeChanged(string mode, bool systemDark)
+    {
+        var parsed = AppTheme.ParseMode(mode);
+        var isDark = AppTheme.ResolveIsDark(parsed, systemDark);
+        if (parsed == _mode && systemDark == _systemIsDark && isDark == _isDarkMode)
+        {
+            return Task.CompletedTask;
+        }
+
+        _mode = parsed;
+        _systemIsDark = systemDark;
+        _isDarkMode = isDark;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_subscriptionId >= 0)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("window.tatataskTheme.unsubscribe", _subscriptionId);
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            _subscriptionId = -1;
+        }
+
+        _dotNetRef?.Dispose();
+        _dotNetRef = null;
+    }
+
+    private sealed class JsThemeState
+    {
+        public string Mode { get; set; } = "auto";
+        public bool SystemDark { get; set; }
+        public int SubscriptionId { get; set; } = -1;
+    }
+}

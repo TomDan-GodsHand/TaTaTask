@@ -1,10 +1,103 @@
-﻿<!DOCTYPE html>
-<html lang="en">
+﻿@using TaTaTask.Client.Theme
+<!DOCTYPE html>
+<html lang="en" data-theme="@ThemeAttr" data-bs-theme="@ThemeAttr" style="@($"color-scheme:{ThemeAttr};")">
 
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="/" />
+    <script>
+        (function () {
+            var STORAGE_KEY = 'tatatask-theme';
+            var MODE_COOKIE = 'tatatask_theme';
+            var DARK_COOKIE = 'tatatask_dark';
+            var mql = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+            var subs = {};
+            var nextId = 1;
+
+            function normalizeMode(v) {
+                return v === 'light' || v === 'dark' ? v : 'auto';
+            }
+            function getCookie(name) {
+                var m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+                return m ? decodeURIComponent(m[1]) : null;
+            }
+            function readMode() {
+                try {
+                    var s = localStorage.getItem(STORAGE_KEY);
+                    if (s === 'light' || s === 'dark' || s === 'auto') return s;
+                } catch (e) { }
+                return normalizeMode(getCookie(MODE_COOKIE));
+            }
+            function systemDark() {
+                return !!(mql && mql.matches);
+            }
+            function writeCookies(mode, isDark) {
+                var suffix = '; path=/; max-age=31536000; SameSite=Lax';
+                document.cookie = MODE_COOKIE + '=' + mode + suffix;
+                document.cookie = DARK_COOKIE + '=' + (isDark ? '1' : '0') + suffix;
+            }
+            function apply(mode) {
+                var m = normalizeMode(mode || readMode());
+                var sys = systemDark();
+                var dark = m === 'dark' || (m === 'auto' && sys);
+                var t = dark ? 'dark' : 'light';
+                var root = document.documentElement;
+                root.setAttribute('data-theme', t);
+                root.setAttribute('data-bs-theme', t);
+                root.style.colorScheme = t;
+                writeCookies(m, dark);
+                return { mode: m, systemDark: sys };
+            }
+            function notifyAll() {
+                var st = apply();
+                Object.keys(subs).forEach(function (id) {
+                    var ref = subs[id];
+                    if (ref) {
+                        ref.invokeMethodAsync('OnExternalThemeChanged', st.mode, st.systemDark).catch(function () {
+                            delete subs[id];
+                        });
+                    }
+                });
+            }
+            if (mql) {
+                if (mql.addEventListener) mql.addEventListener('change', notifyAll);
+                else if (mql.addListener) mql.addListener(notifyAll);
+            }
+            window.addEventListener('storage', function (e) {
+                if (!e || e.key === STORAGE_KEY || e.key === null) notifyAll();
+            });
+
+            window.tatataskTheme = {
+                apply: apply,
+                setMode: function (mode) {
+                    var m = normalizeMode(mode);
+                    try { localStorage.setItem(STORAGE_KEY, m); } catch (e) { }
+                    var st = apply(m);
+                    Object.keys(subs).forEach(function (id) {
+                        var ref = subs[id];
+                        if (ref) {
+                            ref.invokeMethodAsync('OnExternalThemeChanged', st.mode, st.systemDark).catch(function () {
+                                delete subs[id];
+                            });
+                        }
+                    });
+                    return st;
+                },
+                subscribe: function (dotNetRef) {
+                    var id = nextId++;
+                    subs[id] = dotNetRef;
+                    var st = apply();
+                    return { mode: st.mode, systemDark: st.systemDark, subscriptionId: id };
+                },
+                unsubscribe: function (id) {
+                    delete subs[id];
+                }
+            };
+
+            apply();
+        })();
+    </script>
     <ResourcePreloader />
     <link rel="stylesheet" href="@Assets["lib/bootstrap/dist/css/bootstrap.min.css"]" />
     <link rel="stylesheet" href="@Assets["app.css"]" />
@@ -56,7 +149,27 @@
             });
             observer.observe(document.body, { childList: true, subtree: true });
         })();
+        if (window.Blazor && Blazor.addEventListener) {
+            Blazor.addEventListener('enhancedload', function () {
+                if (window.tatataskTheme) window.tatataskTheme.apply();
+            });
+        }
     </script>
 </body>
 
 </html>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string ThemeAttr
+    {
+        get
+        {
+            var mode = AppTheme.ParseMode(HttpContext?.Request.Cookies[AppTheme.ModeCookieName]);
+            var savedDark = HttpContext?.Request.Cookies[AppTheme.DarkCookieName] == "1";
+            return AppTheme.ResolveIsDark(mode, savedDark) ? "dark" : "light";
+        }
+    }
+}

@@ -1,7 +1,8 @@
 @inherits LayoutComponentBase
+@using TaTaTask.Client.Components
+@using TaTaTask.Client.Theme
 @inject NavigationManager Nav
 
-<MudThemeProvider @ref="_themeProvide" Theme="@_theme" IsDarkMode="@_isDarkMode" />
 @* MudPopoverProvider 不能放在这里：本布局是静态 SSR，而使用弹出层的页面是交互孤岛，
    两者不在同一个渲染树作用域里。需要弹出层的页面各自在页面内声明。
    （底部的 MudDialogProvider / MudSnackbarProvider 目前只被静态内容使用，暂无此问题。） *@
@@ -56,7 +57,9 @@
                 <MudLink Href="login" Color="Color.Inherit">登录</MudLink>
             </NotAuthorized>
         </AuthorizeView>
-        <MudToggleIconButton @bind-Toggled="_isDarkMode" Icon=@Icons.Material.Filled.LightMode" ToggledIcon="@Icons.Material.Filled.DarkMode" />
+        <ThemeToggle @rendermode="InteractiveAuto"
+                     InitialMode="@InitialThemeMode"
+                     InitialDarkMode="@InitialDarkMode" />
     </MudAppBar>
     <MudMainContent>
         <MudContainer MaxWidth="MaxWidth.False" Class="content-container">
@@ -99,41 +102,14 @@
 </div>
 
 @code {
-    private bool _isDarkMode;
-    private MudThemeProvider _themeProvide;
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
 
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (firstRender){
-            await _themeProvide.WatchSystemDarkModeAsync(OnSystemDarkModeChanged);
-            StateHasChanged();
-        }
-    }
+    private string InitialThemeMode =>
+        AppTheme.ToKey(AppTheme.ParseMode(HttpContext?.Request.Cookies[AppTheme.ModeCookieName]));
 
-    private async Task OnSystemDarkModeChanged(bool arg)
-    {
-        _isDarkMode = arg;
-        StateHasChanged();
-        return;
-    }
-
-    private readonly MudTheme _theme = new()
-    {
-        PaletteLight = new PaletteLight
-        {
-            Primary = "#10C8A3",
-            Secondary = "#0E9E82",
-            AppbarBackground = "#FFFFFF",
-            AppbarText = "#1B4332",
-        },
-        PaletteDark = new PaletteDark
-        {
-            Primary = "#2ED9B8",
-            Secondary = "#10C8A3",
-            AppbarBackground = "#12291F",
-            AppbarText = "#E0F2EC",
-        }
-    };
+    private bool InitialDarkMode =>
+        HttpContext?.Request.Cookies[AppTheme.DarkCookieName] == "1";
 
     private bool IsActive(string page)
     => new Uri(Nav.Uri).AbsolutePath.TrimEnd('/').Equals("/" + page, StringComparison.OrdinalIgnoreCase);
