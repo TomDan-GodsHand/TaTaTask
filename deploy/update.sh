@@ -3,7 +3,7 @@
 REPO="TomDan-GodsHand/TaTaTask"
 INSTALL_DIR="/opt/tatatask"
 SERVICE="tatatask.service"
-SCRIPT_VERSION=5
+SCRIPT_VERSION=6
 
 # ── 辅助函数 ──
 die() {
@@ -32,7 +32,20 @@ fi
 
 # ── 检查最新版本 ──
 step "检查最新版本..."
-LATEST=$(curl -sL "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name"' | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+EFFECTIVE_URL=$(curl -sLI --retry 2 --retry-delay 3 --connect-timeout 15 -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null || true)
+case "$EFFECTIVE_URL" in
+    */releases/tag/*)
+        LATEST="${EFFECTIVE_URL##*/releases/tag/}"
+        LATEST="${LATEST%%\?*}"
+        LATEST="${LATEST%%#*}"
+        ;;
+    *)
+        LATEST=""
+        ;;
+esac
+if [ -z "$LATEST" ]; then
+    LATEST=$(curl -sL --connect-timeout 15 "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null | grep '"tag_name"' | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+fi
 if [ -z "$LATEST" ]; then
     die "无法获取最新版本号，请检查网络连接"
 fi
