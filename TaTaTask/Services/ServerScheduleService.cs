@@ -344,6 +344,20 @@ public class ServerScheduleService : IScheduleService
             .OrderBy(e => e.StartTime).ThenBy(e => e.Id)
             .ToListAsync();
 
+        var now = DateTime.UtcNow;
+        var reconciled = false;
+        foreach (var e in entries)
+        {
+            if (RecomputeCompletion(e, now))
+            {
+                reconciled = true;
+            }
+        }
+        if (reconciled)
+        {
+            await _db.SaveChangesAsync();
+        }
+
         var unfinished = await EntryQuery()
             .Where(e => e.UserId == Uid && e.Date < date && e.HandledAt == null
                 && (e.State == ScheduleEntryState.Pending || e.State == ScheduleEntryState.Scheduled))
@@ -438,14 +452,16 @@ public class ServerScheduleService : IScheduleService
         if (wanted.Length == 0) wanted = TagUtil.Split(entry.Tags);
         if (wanted.Length > 0 && !TagUtil.ContainsAny(task.Tags, wanted)) return null;
 
+        var now = DateTime.UtcNow;
         entry.TodoItemId = task.Id;
         entry.TodoItem = task;
         entry.TitleSnapshot = task.Title;
         entry.IsTaskDeleted = false;
         entry.State = ScheduleEntryState.Scheduled;
-        entry.UpdatedAt = DateTime.UtcNow;
+        entry.UpdatedAt = now;
 
         ApplyEntrySteps(entry, task, request.StepIds, emptyMeansAll: true);
+        RecomputeCompletion(entry, now);
 
         await _db.SaveChangesAsync();
         return await BuildTodayAsync(today, tz, tzId);
@@ -491,18 +507,72 @@ public class ServerScheduleService : IScheduleService
         }
     }
 
-    /// <summary>今天排定的步骤全部完成 → 条目完成；反之退回「已排定」。</summary>
-    private static void RecomputeCompletion(ScheduleEntry entry, DateTime now)
+    /// <summary>今天排定的步骤全部完成 → 条目完成；反之退回「已排定」。返回状态是否发生变化。</summary>
+    internal static bool RecomputeCompletion(ScheduleEntry entry, DateTime now)
     {
-        if (entry.Steps.Count > 0 && entry.Steps.All(s => s.TodoStep?.IsCompleted == true))
+        if (entry.State is ScheduleEntryState.Skipped or ScheduleEntryState.Pending)
+            return false;
+
+        if (entry.Steps.Count > 0)
         {
-            entry.State = ScheduleEntryState.Completed;
-            entry.CompletedAt ??= now;
+            if (entry.Steps.All(s => s.TodoStep?.IsCompleted == true))
+            {
+                if (entry.State != ScheduleEntryState.Completed)
+                {
+                    entry.State = ScheduleEntryState.Completed;
+                    entry.CompletedAt ??= now;
+                    entry.UpdatedAt = now;
+                    return true;
+                }
+            }
+            else if (entry.State == ScheduleEntryState.Completed)
+            {
+                entry.State = ScheduleEntryState.Scheduled;
+                entry.CompletedAt = null;
+                entry.UpdatedAt = now;
+                return true;
+            }
         }
-        else if (entry.State == ScheduleEntryState.Completed)
+        else if (entry.TodoItem is { Steps.Count: 0 } task)
+        {
+            if (task.Status == TodoStatus.Done && entry.State != ScheduleEntryState.Completed)
+            {
+                entry.State = ScheduleEntryState.Completed;
+                entry.CompletedAt ??= now;
+                entry.UpdatedAt = now;
+                return true;
+            }
+            if (task.Status != TodoStatus.Done && entry.State == ScheduleEntryState.Completed)
+            {
+                entry.State = ScheduleEntryState.Scheduled;
+                entry.CompletedAt = null;
+                entry.UpdatedAt = now;
+                return true;
+            }
+        }
+        else if (entry.TodoItem is { Steps.Count: > 0 } && entry.State == ScheduleEntryState.Completed)
         {
             entry.State = ScheduleEntryState.Scheduled;
             entry.CompletedAt = null;
+            entry.UpdatedAt = now;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>同步今天指向同一任务的其他日程项的完成状态。</summary>
+    private async Task SyncSiblingTodayEntriesAsync(DateOnly today, int todoItemId, int excludeEntryId, DateTime now)
+    {
+        var siblings = await _db.ScheduleEntries
+            .Include(e => e.Steps).ThenInclude(s => s.TodoStep)
+            .Include(e => e.TodoItem).ThenInclude(t => t!.Steps)
+            .Where(e => e.UserId == Uid && e.Date == today && e.TodoItemId == todoItemId && e.Id != excludeEntryId)
+            .ToListAsync();
+
+        foreach (var sibling in siblings)
+        {
+            RecomputeCompletion(sibling, now);
         }
     }
 
@@ -531,8 +601,9 @@ public class ServerScheduleService : IScheduleService
             task.Status = TodoStatus.InProgress;
         }
 
-        // 今天排定的步骤全部完成 → 日程项完成
+        // 今天排定的步骤全部完成 → 日程项完成（同步今天同任务的其他日程项）
         RecomputeCompletion(entry, now);
+        await SyncSiblingTodayEntriesAsync(today, task.Id, entry.Id, now);
 
         // 任务的全部子步骤完成 → 直接进「已完成」（跳过收敛中，不再弹确认）
         if (task.Steps.Count > 0 && task.Steps.All(s => s.IsCompleted))
@@ -583,6 +654,7 @@ public class ServerScheduleService : IScheduleService
                 task.DoneAt = null;
             }
             task.UpdatedAt = now;
+            await SyncSiblingTodayEntriesAsync(today, task.Id, entry.Id, now);
         }
 
         await _db.SaveChangesAsync();

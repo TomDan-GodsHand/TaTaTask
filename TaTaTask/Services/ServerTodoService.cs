@@ -157,6 +157,10 @@ public partial class ServerTodoService : ITodoService
         }
 
         await _db.SaveChangesAsync();
+        if (request.StepIdsToDelete is { Count: > 0 })
+        {
+            await SyncTodayScheduleEntriesAsync(item.Id, item.UpdatedAt);
+        }
         return ToDto(item, tz);
     }
 
@@ -254,6 +258,7 @@ public partial class ServerTodoService : ITodoService
         item.Status = status;
         item.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync();
+        await SyncTodayScheduleEntriesAsync(item.Id, item.UpdatedAt);
         return ToDto(item, await GetTzAsync());
     }
 
@@ -303,6 +308,7 @@ public partial class ServerTodoService : ITodoService
 
         task.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync();
+        await SyncTodayScheduleEntriesAsync(task.Id, task.UpdatedAt);
         return ToDto(task, await GetTzAsync());
     }
 
@@ -320,7 +326,30 @@ public partial class ServerTodoService : ITodoService
         task.Steps.Remove(step);
         task.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync();
+        await SyncTodayScheduleEntriesAsync(task.Id, task.UpdatedAt);
         return ToDto(task, await GetTzAsync());
+    }
+
+    private async Task SyncTodayScheduleEntriesAsync(int todoItemId, DateTime now)
+    {
+        var tz = await GetTzAsync();
+        var today = UserTime.Today(tz);
+        var entries = await _db.ScheduleEntries
+            .Include(e => e.Steps).ThenInclude(s => s.TodoStep)
+            .Include(e => e.TodoItem).ThenInclude(t => t!.Steps)
+            .Where(e => e.UserId == Uid && e.Date == today && e.TodoItemId == todoItemId)
+            .ToListAsync();
+        if (entries.Count == 0) return;
+
+        var dirty = false;
+        foreach (var entry in entries)
+        {
+            if (ServerScheduleService.RecomputeCompletion(entry, now))
+            {
+                dirty = true;
+            }
+        }
+        if (dirty) await _db.SaveChangesAsync();
     }
 
     public async Task<TodoItemDto?> UpdateStepAsync(int todoId, int stepId, string title)

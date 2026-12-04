@@ -194,12 +194,15 @@ else
             else
             {
                 @* 一次只显示一个步骤，勾完自动出下一个 *@
-                <div class="d-flex align-center mt-1" style="gap:6px;">
-                    <MudIconButton Icon="@Icons.Material.Filled.RadioButtonUnchecked" Size="Size.Small" Color="Color.Primary"
-                                   OnClick="@(() => ToggleStepAsync(e.Id, e.CurrentStep!.TodoStepId))" />
-                    <MudText Typo="Typo.body2" Style="flex:1; min-width:70px;">@e.CurrentStep?.Title</MudText>
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary">@e.DoneSteps/@e.TotalSteps</MudText>
-                </div>
+                @if (e.CurrentStep is { } currentStep)
+                {
+                    <div class="d-flex align-center mt-1" style="gap:6px;">
+                        <MudIconButton Icon="@Icons.Material.Filled.RadioButtonUnchecked" Size="Size.Small" Color="Color.Primary"
+                                       OnClick="@(() => ToggleStepAsync(e.Id, currentStep.TodoStepId))" />
+                        <MudText Typo="Typo.body2" Style="flex:1; min-width:70px;">@currentStep.Title</MudText>
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary">@e.DoneSteps/@e.TotalSteps</MudText>
+                    </div>
+                }
                 @if (e.DoneSteps > 0)
                 {
                     <div class="mt-1">
