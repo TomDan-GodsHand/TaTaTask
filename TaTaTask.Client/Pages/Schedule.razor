@@ -123,6 +123,17 @@
                     <MudSelectItem T="ScheduleRuleMode" Value="ScheduleRuleMode.Generate">生成（自动建卡）</MudSelectItem>
                 </MudSelect>
 
+                @if (_mMode == ScheduleRuleMode.Generate)
+                {
+                    <MudSelect T="ScheduleUnfinishedPolicy" @bind-Value="_mUnfinishedPolicy" Label="未完成处理" Margin="Margin.Dense" Class="mt-2"
+                               HelperText="@UnfinishedPolicyHint">
+                        <MudSelectItem T="ScheduleUnfinishedPolicy" Value="ScheduleUnfinishedPolicy.CarryOver">自动顺延（复用旧卡，不建新卡）</MudSelectItem>
+                        <MudSelectItem T="ScheduleUnfinishedPolicy" Value="ScheduleUnfinishedPolicy.Prompt">手动确认（昨日未完成提示是否延续）</MudSelectItem>
+                        <MudSelectItem T="ScheduleUnfinishedPolicy" Value="ScheduleUnfinishedPolicy.Discard">当日作废（跨天删除未完成卡）</MudSelectItem>
+                        <MudSelectItem T="ScheduleUnfinishedPolicy" Value="ScheduleUnfinishedPolicy.KeepAndRecreate">保留并新建（旧卡保留，今天照常建新卡）</MudSelectItem>
+                    </MudSelect>
+                }
+
                 <label class="mud-input-label mt-3" style="font-size:.75rem;">重复（一周中的哪几天）</label>
                 <div class="d-flex flex-wrap" style="gap:4px;">
                     @for (var i = 0; i < 7; i++)
@@ -261,6 +272,7 @@
     private int? _editingId;
     private string _mTitle = string.Empty;
     private ScheduleRuleMode _mMode = ScheduleRuleMode.Pick;
+    private ScheduleUnfinishedPolicy _mUnfinishedPolicy = ScheduleUnfinishedPolicy.CarryOver;
     private int _mDays;
     private string _mStart = "09:00";
     private string _mEnd = "10:00";
@@ -328,6 +340,15 @@
     private string ModeHint => _mMode == ScheduleRuleMode.Pick
         ? "挑选：到点从该标签的未完成任务里列出来让你选"
         : "生成：自动新建一张任务卡，不用每天手建";
+
+    private string UnfinishedPolicyHint => _mUnfinishedPolicy switch
+    {
+        ScheduleUnfinishedPolicy.CarryOver => "没做完的卡留在看板，下次命中直接复用继续做，不产生重复卡",
+        ScheduleUnfinishedPolicy.Prompt => "没做完的卡进入「昨日未完成」由你决定；今日先待定，不自动建重复卡",
+        ScheduleUnfinishedPolicy.Discard => "跨天后若未完成，自动从看板删除该卡（日程历史保留快照），下次生成新卡",
+        ScheduleUnfinishedPolicy.KeepAndRecreate => "没做完的卡留在看板并进入「昨日未完成」，下次命中照常新建一张卡",
+        _ => string.Empty,
+    };
 
     private string DialogTitle => _editingId is not null
         ? "编辑规则"
@@ -411,6 +432,7 @@
         _oneOff = false;
         _mTitle = string.Empty;
         _mMode = ScheduleRuleMode.Pick;
+        _mUnfinishedPolicy = ScheduleUnfinishedPolicy.CarryOver;
         _mDays = day is { } d ? ScheduleDays.Bit(d) : 0b001_1111;
         _mStart = (start ?? new TimeOnly(9, 0)).ToString("HH\\:mm");
         _mEnd = (end ?? new TimeOnly(10, 0)).ToString("HH\\:mm");
@@ -429,6 +451,7 @@
         _oneOff = false;
         _mTitle = rule.Title;
         _mMode = rule.Mode;
+        _mUnfinishedPolicy = rule.UnfinishedPolicy;
         _mDays = rule.DaysOfWeek;
         _mStart = rule.StartTime.ToString("HH\\:mm");
         _mEnd = rule.EndTime.ToString("HH\\:mm");
@@ -542,6 +565,7 @@
         {
             Title = _mTitle.Trim(),
             Mode = _mMode,
+            UnfinishedPolicy = _mUnfinishedPolicy,
             DaysOfWeek = _mDays,
             StartTime = start,
             EndTime = end,

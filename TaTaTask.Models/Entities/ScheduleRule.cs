@@ -14,6 +14,9 @@ public class ScheduleRule
     public string Title { get; set; } = string.Empty;
     public ScheduleRuleMode Mode { get; set; } = ScheduleRuleMode.Pick;
 
+    /// <summary>生成模式下的未完成跨天处理策略（挑选模式忽略）。</summary>
+    public ScheduleUnfinishedPolicy UnfinishedPolicy { get; set; } = ScheduleUnfinishedPolicy.CarryOver;
+
     /// <summary>位掩码：周一 = bit0 … 周日 = bit6（见 <see cref="ScheduleDays"/>）。</summary>
     public int DaysOfWeek { get; set; }
 

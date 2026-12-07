@@ -102,18 +102,31 @@ else
             {
                 @if (e.State == ScheduleEntryState.Pending)
                 {
-                    <div class="d-flex align-center mt-1" style="gap:6px;">
-                        <MudText Typo="Typo.caption" Class="mud-text-secondary" Style="flex:1;">待选：还没挑任务</MudText>
-                        @if (_pickerEntryId == e.Id)
-                        {
-                            <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="ClosePicker">收起</MudButton>
-                        }
-                        else
-                        {
+                    @if (e.RuleMode == ScheduleRuleMode.Generate && e.RuleUnfinishedPolicy == ScheduleUnfinishedPolicy.Prompt)
+                    {
+                        <div class="d-flex align-center mt-1" style="gap:6px; flex-wrap:wrap;">
+                            <MudText Typo="Typo.caption" Class="mud-text-secondary" Style="flex:1;">
+                                待确认：昨日任务未完成，可在上方选择是否延续，或直接新建
+                            </MudText>
                             <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary"
-                                       OnClick="@(() => OpenPickerAsync(e.Id))">选择任务</MudButton>
-                        }
-                    </div>
+                                       OnClick="@(() => GenerateEntryTaskAsync(e.Id))">生成今日任务</MudButton>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="d-flex align-center mt-1" style="gap:6px;">
+                            <MudText Typo="Typo.caption" Class="mud-text-secondary" Style="flex:1;">待选：还没挑任务</MudText>
+                            @if (_pickerEntryId == e.Id)
+                            {
+                                <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="ClosePicker">收起</MudButton>
+                            }
+                            else
+                            {
+                                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary"
+                                           OnClick="@(() => OpenPickerAsync(e.Id))">选择任务</MudButton>
+                            }
+                        </div>
+                    }
                 }
                 @if (_pickerEntryId == e.Id)
                 {
@@ -406,6 +419,9 @@ else
 
     private Task CompleteEntryAsync(int entryId)
         => ApplyAsync(() => ScheduleService.CompleteEntryAsync(entryId));
+
+    private Task GenerateEntryTaskAsync(int entryId)
+        => ApplyAsync(() => ScheduleService.GenerateEntryTaskAsync(entryId));
 
     private Task SkipTodayAsync(int ruleId)
         => ApplyAsync(() => ScheduleService.SkipTodayAsync(ruleId));

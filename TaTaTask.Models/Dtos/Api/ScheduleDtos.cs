@@ -11,6 +11,9 @@ public class ScheduleRuleApiDto
     /// <summary>pick（从看板挑任务）或 generate（每天自动建卡）。</summary>
     public string Mode { get; set; } = "pick";
 
+    /// <summary>生成模式的未完成策略：carryOver / prompt / discard / keepAndRecreate。</summary>
+    public string UnfinishedPolicy { get; set; } = "carryOver";
+
     /// <summary>位掩码：周一 = bit0 … 周日 = bit6。</summary>
     public int DaysOfWeek { get; set; }
 
@@ -46,6 +49,7 @@ public class SaveScheduleRuleApiRequest
 {
     public string Title { get; set; } = string.Empty;
     public string Mode { get; set; } = "pick";
+    public string? UnfinishedPolicy { get; set; }
     public int? DaysOfWeek { get; set; }
     public string[]? Days { get; set; }
 
@@ -68,6 +72,7 @@ public class PatchScheduleRuleApiRequest
 {
     public string? Title { get; set; }
     public string? Mode { get; set; }
+    public string? UnfinishedPolicy { get; set; }
     public int? DaysOfWeek { get; set; }
     public string[]? Days { get; set; }
     public string? StartTime { get; set; }
@@ -90,6 +95,7 @@ public class ScheduleEntryApiDto
     public int? RuleId { get; set; }
     public string? RuleTitle { get; set; }
     public string? RuleMode { get; set; }
+    public string? RuleUnfinishedPolicy { get; set; }
     public int? TaskId { get; set; }
 
     /// <summary>任务标题；任务被删除后是当时的快照。</summary>
@@ -242,6 +248,38 @@ public static class ApiEnums
 
     public static string RuleModeName(ScheduleRuleMode mode)
         => mode == ScheduleRuleMode.Generate ? "generate" : "pick";
+
+    public static string UnfinishedPolicyName(ScheduleUnfinishedPolicy policy) => policy switch
+    {
+        ScheduleUnfinishedPolicy.CarryOver => "carryOver",
+        ScheduleUnfinishedPolicy.Prompt => "prompt",
+        ScheduleUnfinishedPolicy.Discard => "discard",
+        ScheduleUnfinishedPolicy.KeepAndRecreate => "keepAndRecreate",
+        _ => "carryOver",
+    };
+
+    public static bool TryParseUnfinishedPolicy(string? text, out ScheduleUnfinishedPolicy policy)
+    {
+        var normalized = (text ?? string.Empty).Trim().ToLowerInvariant();
+        switch (normalized)
+        {
+            case "" or "carryover" or "carry-over" or "carry_over" or "rollover":
+                policy = ScheduleUnfinishedPolicy.CarryOver;
+                return true;
+            case "prompt" or "ask" or "manual":
+                policy = ScheduleUnfinishedPolicy.Prompt;
+                return true;
+            case "discard" or "delete" or "expire":
+                policy = ScheduleUnfinishedPolicy.Discard;
+                return true;
+            case "keepandrecreate" or "keep-and-recreate" or "keep_and_recreate" or "recreate":
+                policy = ScheduleUnfinishedPolicy.KeepAndRecreate;
+                return true;
+            default:
+                policy = ScheduleUnfinishedPolicy.CarryOver;
+                return false;
+        }
+    }
 
     public static bool TryParseRuleMode(string? text, out ScheduleRuleMode mode)
     {

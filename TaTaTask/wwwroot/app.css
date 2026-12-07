@@ -171,6 +171,33 @@ h1:focus {
     display: none;
 }
 
+.nav-apps-summary {
+    list-style: none;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    color: var(--mud-palette-appbar-text);
+    transition: background-color .15s;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.nav-apps-summary::-webkit-details-marker {
+    display: none;
+}
+
+.nav-apps-summary:hover {
+    background-color: var(--mud-palette-action-default-hover);
+}
+
+.nav-apps-summary.is-active {
+    color: var(--mud-palette-primary);
+}
+
 .user-menu-arrow {
     font-size: .75rem;
     transition: transform .2s;

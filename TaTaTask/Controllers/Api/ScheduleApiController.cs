@@ -108,6 +108,11 @@ public sealed class ScheduleApiController(ScheduleApiService schedule) : Control
     [Authorize(Policy = ApiTokenDefaults.PolicyWrite)]
     public Task<TodayScheduleApiDto> Complete(int id) => schedule.CompleteEntryAsync(id);
 
+    /// <summary>生成模式「手动确认」下，为今日待定日程项直接按模板生成新任务。</summary>
+    [HttpPost("entries/{id:int}/generate")]
+    [Authorize(Policy = ApiTokenDefaults.PolicyWrite)]
+    public Task<TodayScheduleApiDto> GenerateEntryTask(int id) => schedule.GenerateEntryTaskAsync(id);
+
     /// <summary>把昨日未完成项排进今天。</summary>
     [HttpPost("entries/{id:int}/carry-over")]
     [Authorize(Policy = ApiTokenDefaults.PolicyWrite)]
