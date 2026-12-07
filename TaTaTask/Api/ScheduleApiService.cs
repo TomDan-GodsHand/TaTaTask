@@ -77,6 +77,7 @@ public sealed class ScheduleApiService
             {
                 Title = request.Title ?? current.Title,
                 Mode = request.Mode ?? current.Mode,
+                UnfinishedPolicy = request.UnfinishedPolicy ?? current.UnfinishedPolicy,
                 Days = request.Days,
                 DaysOfWeek = request.DaysOfWeek ?? current.DaysOfWeek,
                 StartTime = request.StartTime ?? current.StartTime,
@@ -172,6 +173,14 @@ public sealed class ScheduleApiService
             return ToTodayDto(dto, await _ctx.GetTimeZoneAsync());
         });
 
+    public Task<TodayScheduleApiDto> GenerateEntryTaskAsync(int entryId)
+        => _commands.ExecuteAsync(async () =>
+        {
+            var dto = await _schedule.GenerateEntryTaskAsync(entryId)
+                ?? throw ApiException.BadRequest("该日程项当前无法直接生成任务");
+            return ToTodayDto(dto, await _ctx.GetTimeZoneAsync());
+        });
+
     public Task<TodayScheduleApiDto> CreateManualEntryAsync(ManualEntryApiRequest request)
         => _commands.ExecuteAsync(async () =>
         {
@@ -241,6 +250,8 @@ public sealed class ScheduleApiService
     {
         if (!ApiEnums.TryParseRuleMode(request.Mode, out var mode))
             throw ApiException.BadRequest("mode 需为 pick 或 generate");
+        if (!ApiEnums.TryParseUnfinishedPolicy(request.UnfinishedPolicy, out var unfinishedPolicy))
+            throw ApiException.BadRequest("unfinishedPolicy 需为 carryOver、prompt、discard 或 keepAndRecreate");
 
         // days 数组优先；否则用位掩码。两者都没给时视为非法。
         var days = 0;
@@ -273,6 +284,7 @@ public sealed class ScheduleApiService
         {
             Title = title,
             Mode = mode,
+            UnfinishedPolicy = unfinishedPolicy,
             DaysOfWeek = days & ScheduleDays.All,
             StartTime = start,
             EndTime = end,
@@ -317,6 +329,7 @@ public sealed class ScheduleApiService
         Id = rule.Id,
         Title = rule.Title,
         Mode = ApiEnums.RuleModeName(rule.Mode),
+        UnfinishedPolicy = ApiEnums.UnfinishedPolicyName(rule.UnfinishedPolicy),
         DaysOfWeek = rule.DaysOfWeek,
         Days = ApiEnums.DayNamesOf(rule.DaysOfWeek),
         StartTime = ApiTime.FormatTime(rule.StartTime),
@@ -351,6 +364,7 @@ public sealed class ScheduleApiService
         RuleId = entry.RuleId,
         RuleTitle = entry.RuleTitle,
         RuleMode = entry.RuleMode.HasValue ? ApiEnums.RuleModeName(entry.RuleMode.Value) : null,
+        RuleUnfinishedPolicy = entry.RuleUnfinishedPolicy.HasValue ? ApiEnums.UnfinishedPolicyName(entry.RuleUnfinishedPolicy.Value) : null,
         TaskId = entry.TodoItemId,
         Title = entry.Title,
         Tags = ApiEnums.ParseTags(entry.Tags),

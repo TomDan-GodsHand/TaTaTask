@@ -11,6 +11,7 @@ public class ScheduleEntryDto
     public int? RuleId { get; set; }
     public string RuleTitle { get; set; } = string.Empty;
     public ScheduleRuleMode? RuleMode { get; set; }
+    public ScheduleUnfinishedPolicy? RuleUnfinishedPolicy { get; set; }
 
     public int? TodoItemId { get; set; }
     /// <summary>任务标题；任务被删除后为快照。</summary>

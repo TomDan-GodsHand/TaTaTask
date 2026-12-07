@@ -29,6 +29,9 @@ public interface IScheduleService
     /// <summary>无子步骤的任务：直接切换该日程项的完成状态。</summary>
     Task<TodayScheduleDto?> CompleteEntryAsync(int entryId);
 
+    /// <summary>生成模式「手动确认」策略下，为今日待定条目直接按规则模板生成新任务。</summary>
+    Task<TodayScheduleDto?> GenerateEntryTaskAsync(int entryId);
+
     /// <summary>手动加一条临时日程项（无规则，先落成「待选」，再用候选池挑任务）。</summary>
     Task<TodayScheduleDto?> CreateManualEntryAsync(CreateManualEntryRequest request);
 

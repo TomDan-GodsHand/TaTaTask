@@ -87,6 +87,12 @@ public class ClientScheduleService : IScheduleService
         return resp.IsSuccessStatusCode ? await resp.Content.ReadFromJsonAsync<TodayScheduleDto>() : null;
     }
 
+    public async Task<TodayScheduleDto?> GenerateEntryTaskAsync(int entryId)
+    {
+        var resp = await _http.PostAsync($"api/schedule/entries/{entryId}/generate", null);
+        return resp.IsSuccessStatusCode ? await resp.Content.ReadFromJsonAsync<TodayScheduleDto>() : null;
+    }
+
     public async Task<TodayScheduleDto?> CreateManualEntryAsync(CreateManualEntryRequest request)
     {
         var resp = await _http.PostAsJsonAsync("api/schedule/entries", request);

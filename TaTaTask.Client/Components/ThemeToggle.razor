@@ -10,9 +10,6 @@
                aria-label="@CurrentTitle" />
 
 @code {
-    private const string AutoModeIcon =
-        "<path d=\"M0 0h24v24H0z\" fill=\"none\"/><path d=\"M10.85 4h2.3L19 20h-2.6l-1.375-4h-6.05L7.6 20H5L10.85 4zm-1.12 9.8h4.54L12 7.2l-2.27 6.6z\"/>";
-
     [Parameter]
     public string InitialMode { get; set; } = "auto";
 
@@ -30,7 +27,7 @@
     {
         ThemeMode.Light => Icons.Material.Filled.LightMode,
         ThemeMode.Dark => Icons.Material.Filled.DarkMode,
-        _ => AutoModeIcon,
+        _ => Icons.Material.Filled.Brightness6,
     };
 
     private string CurrentTitle => _mode switch

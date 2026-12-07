@@ -58,6 +58,7 @@ public class ServerScheduleService : IScheduleService
             UserId = Uid,
             Title = request.Title.Trim(),
             Mode = request.Mode,
+            UnfinishedPolicy = request.UnfinishedPolicy,
             DaysOfWeek = request.DaysOfWeek & ScheduleDays.All,
             StartTime = request.StartTime,
             EndTime = request.EndTime,
@@ -86,6 +87,7 @@ public class ServerScheduleService : IScheduleService
 
         rule.Title = request.Title.Trim();
         rule.Mode = request.Mode;
+        rule.UnfinishedPolicy = request.UnfinishedPolicy;
         rule.DaysOfWeek = request.DaysOfWeek & ScheduleDays.All;
         rule.StartTime = request.StartTime;
         rule.EndTime = request.EndTime;
@@ -147,6 +149,54 @@ public class ServerScheduleService : IScheduleService
     /// <summary>每日物化：把今天命中的规则补齐成日程项。以 (UserId, Date, RuleId) 唯一索引保证幂等。</summary>
     private async Task MaterializeAsync(DateOnly date)
     {
+        var now = DateTime.UtcNow;
+
+        // 1. 先清理「当日作废」策略的过往未完成生成任务（即使该规则今天不命中，跨天即清理）
+        var pastDiscardEntries = await _db.ScheduleEntries
+            .Include(e => e.Rule)
+            .Include(e => e.TodoItem)
+            .Where(e => e.UserId == Uid
+                && e.Date < date
+                && e.HandledAt == null
+                && (e.State == ScheduleEntryState.Pending || e.State == ScheduleEntryState.Scheduled)
+                && e.Rule != null
+                && e.Rule.Mode == ScheduleRuleMode.Generate
+                && e.Rule.UnfinishedPolicy == ScheduleUnfinishedPolicy.Discard)
+            .ToListAsync();
+
+        if (pastDiscardEntries.Count > 0)
+        {
+            foreach (var past in pastDiscardEntries)
+            {
+                if (past.TodoItem is { } pastTask)
+                {
+                    if (pastTask.Status == TodoStatus.Done)
+                    {
+                        past.State = ScheduleEntryState.Completed;
+                        past.CompletedAt ??= pastTask.DoneAt ?? now;
+                    }
+                    else
+                    {
+                        if (pastTask.SourceRuleId == past.RuleId)
+                        {
+                            past.TitleSnapshot = pastTask.Title;
+                            past.IsTaskDeleted = true;
+                            past.TodoItem = null;
+                            past.TodoItemId = null;
+                            _db.TodoItems.Remove(pastTask);
+                        }
+                        past.HandledAt = now;
+                    }
+                }
+                else
+                {
+                    past.HandledAt = now;
+                }
+                past.UpdatedAt = now;
+            }
+            await _db.SaveChangesAsync();
+        }
+
         var dowBit = ScheduleDays.Bit(date.DayOfWeek);
         var rules = await _db.ScheduleRules.Include(r => r.Steps)
             .Where(r => r.UserId == Uid && r.IsActive
@@ -163,7 +213,37 @@ public class ServerScheduleService : IScheduleService
             .Where(e => e.UserId == Uid && e.Date == date && e.RuleId != null)
             .ToListAsync();
 
-        var now = DateTime.UtcNow;
+        var genRuleIds = rules.Where(r => r.Mode == ScheduleRuleMode.Generate).Select(r => r.Id).ToList();
+
+        // 供「自动顺延」与「手动确认」策略查询同源未完成任务与过往未处理条目
+        var activeGeneratedByRule = genRuleIds.Count == 0
+            ? new Dictionary<int, TodoItem>()
+            : (await _db.TodoItems.Include(t => t.Steps)
+                .Where(t => t.UserId == Uid
+                    && t.SourceRuleId != null
+                    && genRuleIds.Contains(t.SourceRuleId.Value)
+                    && !t.IsArchived
+                    && t.Status != TodoStatus.Done
+                    && t.Status != TodoStatus.Frozen)
+                .OrderByDescending(t => t.CreatedAt)
+                .ToListAsync())
+                .GroupBy(t => t.SourceRuleId!.Value)
+                .ToDictionary(g => g.Key, g => g.First());
+
+        var unhandledPastByRule = genRuleIds.Count == 0
+            ? new Dictionary<int, List<ScheduleEntry>>()
+            : (await _db.ScheduleEntries
+                .Include(e => e.TodoItem)
+                .Where(e => e.UserId == Uid
+                    && e.Date < date
+                    && e.HandledAt == null
+                    && (e.State == ScheduleEntryState.Pending || e.State == ScheduleEntryState.Scheduled)
+                    && e.RuleId != null
+                    && genRuleIds.Contains(e.RuleId.Value))
+                .ToListAsync())
+                .GroupBy(e => e.RuleId!.Value)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
         var ruleById = rules.ToDictionary(r => r.Id);
         var dirty = false;
         int? nextSort = null;
@@ -175,6 +255,56 @@ public class ServerScheduleService : IScheduleService
                 .Select(t => (int?)t.SortOrder).MaxAsync() ?? 0;
             nextSort = nextSort.Value + 1;
             return nextSort.Value;
+        }
+
+        bool HasPendingPastForRule(int ruleId)
+            => unhandledPastByRule.TryGetValue(ruleId, out var list)
+               && list.Any(p => p.TodoItem is null || p.TodoItem.Status != TodoStatus.Done);
+
+        void MarkPastHandledForTask(int ruleId, int todoItemId)
+        {
+            if (!unhandledPastByRule.TryGetValue(ruleId, out var list)) return;
+            foreach (var p in list.Where(p => p.TodoItemId == todoItemId && p.HandledAt is null))
+            {
+                p.HandledAt = now;
+                p.UpdatedAt = now;
+                dirty = true;
+            }
+        }
+
+        async Task PopulateByPolicyAsync(ScheduleEntry entry, ScheduleRule rule)
+        {
+            switch (rule.UnfinishedPolicy)
+            {
+                case ScheduleUnfinishedPolicy.CarryOver:
+                    if (activeGeneratedByRule.TryGetValue(rule.Id, out var carryTask))
+                    {
+                        AttachExistingTaskToEntry(entry, carryTask, now);
+                        MarkPastHandledForTask(rule.Id, carryTask.Id);
+                    }
+                    else
+                    {
+                        PopulateGeneratedTask(entry, rule, await AllocateSortOrderAsync(), now);
+                    }
+                    break;
+
+                case ScheduleUnfinishedPolicy.Prompt:
+                    if (HasPendingPastForRule(rule.Id))
+                    {
+                        entry.State = ScheduleEntryState.Pending;
+                    }
+                    else
+                    {
+                        PopulateGeneratedTask(entry, rule, await AllocateSortOrderAsync(), now);
+                    }
+                    break;
+
+                case ScheduleUnfinishedPolicy.Discard:
+                case ScheduleUnfinishedPolicy.KeepAndRecreate:
+                default:
+                    PopulateGeneratedTask(entry, rule, await AllocateSortOrderAsync(), now);
+                    break;
+            }
         }
 
         // 规则改了时段 / 模式 / 生成模板 → 把今天**还没动过**的条目同步成最新配置；
@@ -196,9 +326,12 @@ public class ServerScheduleService : IScheduleService
             {
                 if (entry.State == ScheduleEntryState.Pending && entry.TodoItem is null && !entry.IsTaskDeleted)
                 {
-                    PopulateGeneratedTask(entry, rule, await AllocateSortOrderAsync(), now);
-                    entry.UpdatedAt = now;
-                    dirty = true;
+                    await PopulateByPolicyAsync(entry, rule);
+                    if (entry.State != ScheduleEntryState.Pending)
+                    {
+                        entry.UpdatedAt = now;
+                        dirty = true;
+                    }
                 }
                 else if (entry.State == ScheduleEntryState.Scheduled
                     && entry.TodoItem is { } genTask
@@ -282,7 +415,7 @@ public class ServerScheduleService : IScheduleService
 
             if (rule.Mode == ScheduleRuleMode.Generate)
             {
-                PopulateGeneratedTask(entry, rule, await AllocateSortOrderAsync(), now);
+                await PopulateByPolicyAsync(entry, rule);
             }
             else
             {
@@ -293,6 +426,23 @@ public class ServerScheduleService : IScheduleService
         }
 
         await _db.SaveChangesAsync();
+    }
+
+    private static void AttachExistingTaskToEntry(ScheduleEntry entry, TodoItem task, DateTime now)
+    {
+        entry.TodoItem = task;
+        entry.TodoItemId = task.Id;
+        entry.TitleSnapshot = task.Title;
+        entry.IsTaskDeleted = false;
+        entry.State = ScheduleEntryState.Scheduled;
+        entry.UpdatedAt = now;
+
+        entry.Steps.Clear();
+        var order = 0;
+        foreach (var step in task.Steps.Where(s => !s.IsCompleted).OrderBy(s => s.SortOrder))
+        {
+            entry.Steps.Add(new ScheduleEntryStep { TodoStepId = step.Id, SortOrder = ++order });
+        }
     }
 
     private void PopulateGeneratedTask(ScheduleEntry entry, ScheduleRule rule, int sortOrder, DateTime now)
@@ -661,6 +811,35 @@ public class ServerScheduleService : IScheduleService
         return await BuildTodayAsync(today, tz, tzId);
     }
 
+    // ==================== 手动生成今日任务（Prompt 策略） ====================
+
+    public async Task<TodayScheduleDto?> GenerateEntryTaskAsync(int entryId)
+    {
+        var (tz, tzId) = await GetTzAsync();
+        var today = UserTime.Today(tz);
+        var now = DateTime.UtcNow;
+
+        var entry = await _db.ScheduleEntries
+            .Include(e => e.Rule).ThenInclude(r => r!.Steps)
+            .Include(e => e.Steps)
+            .FirstOrDefaultAsync(e => e.Id == entryId && e.UserId == Uid && e.Date == today);
+
+        if (entry is null || entry.State != ScheduleEntryState.Pending || entry.TodoItemId is not null)
+            return null;
+        if (entry.Rule is not { Mode: ScheduleRuleMode.Generate } rule)
+            return null;
+
+        var maxSort = await _db.TodoItems
+            .Where(t => t.UserId == Uid && t.Status == TodoStatus.NotStarted)
+            .Select(t => (int?)t.SortOrder).MaxAsync() ?? 0;
+
+        PopulateGeneratedTask(entry, rule, maxSort + 1, now);
+        entry.UpdatedAt = now;
+
+        await _db.SaveChangesAsync();
+        return await BuildTodayAsync(today, tz, tzId);
+    }
+
     // ==================== 手动临时安排 ====================
 
     public async Task<TodayScheduleDto?> CreateManualEntryAsync(CreateManualEntryRequest request)
@@ -866,12 +1045,26 @@ public class ServerScheduleService : IScheduleService
 
         ScheduleEntry target;
         var sameRuleToday = old.RuleId is { } rid
-            ? await _db.ScheduleEntries.Include(e => e.Steps)
+            ? await _db.ScheduleEntries
+                .Include(e => e.Steps).ThenInclude(s => s.TodoStep)
+                .Include(e => e.TodoItem).ThenInclude(t => t!.Steps)
                 .FirstOrDefaultAsync(e => e.UserId == Uid && e.Date == today && e.RuleId == rid)
             : null;
 
-        if (sameRuleToday is not null)
+        if (sameRuleToday is not null && sameRuleToday.State == ScheduleEntryState.Pending)
         {
+            target = sameRuleToday;
+        }
+        else if (sameRuleToday is not null
+            && IsUntouched(sameRuleToday)
+            && sameRuleToday.TodoItem is { } todayAutoTask
+            && todayAutoTask.SourceRuleId == old.RuleId
+            && todayAutoTask.Id != old.TodoItemId)
+        {
+            // 今天这条规则自动建的新卡还没动过：撤掉它再换入昨天的旧卡，避免在看板留下孤儿卡
+            _db.TodoItems.Remove(todayAutoTask);
+            sameRuleToday.TodoItem = null;
+            sameRuleToday.TodoItemId = null;
             target = sameRuleToday;
         }
         else
@@ -887,11 +1080,9 @@ public class ServerScheduleService : IScheduleService
             };
 
             // 借用规则位（若今天该规则的位还空着），这样它在今日视图里仍显示规则名
-            if (old.RuleId is { } ruleId)
+            if (old.RuleId is { } ruleId && sameRuleToday is null)
             {
-                var occupied = await _db.ScheduleEntries
-                    .AnyAsync(e => e.UserId == Uid && e.Date == today && e.RuleId == ruleId);
-                if (!occupied) target.RuleId = ruleId;
+                target.RuleId = ruleId;
             }
 
             _db.ScheduleEntries.Add(target);
@@ -940,6 +1131,11 @@ public class ServerScheduleService : IScheduleService
         entry.HandledAt = now;
         entry.UpdatedAt = now;
 
+        if (entry.RuleId is { } rid)
+        {
+            await TryMaterializePendingPromptTodayAsync(rid, entry.Id, today, now);
+        }
+
         await _db.SaveChangesAsync();
         return await BuildTodayAsync(today, tz, tzId);
     }
@@ -966,8 +1162,47 @@ public class ServerScheduleService : IScheduleService
         entry.HandledAt = now;
         entry.UpdatedAt = now;
 
+        if (entry.RuleId is { } rid)
+        {
+            await TryMaterializePendingPromptTodayAsync(rid, entry.Id, today, now);
+        }
+
         await _db.SaveChangesAsync();
         return await BuildTodayAsync(today, tz, tzId);
+    }
+
+    /// <summary>
+    /// 在「手动确认」策略下，用户把过往未完成项冻结/删除后，如果该规则已无其它未处理的过往条目，
+    /// 则立即为今日处于待定状态的同规则条目生成新任务。
+    /// </summary>
+    private async Task TryMaterializePendingPromptTodayAsync(int ruleId, int handledEntryId, DateOnly today, DateTime now)
+    {
+        var todayEntry = await _db.ScheduleEntries
+            .Include(e => e.Rule).ThenInclude(r => r!.Steps)
+            .Include(e => e.Steps)
+            .FirstOrDefaultAsync(e => e.UserId == Uid
+                && e.Date == today
+                && e.RuleId == ruleId
+                && e.State == ScheduleEntryState.Pending
+                && e.TodoItemId == null);
+        if (todayEntry?.Rule is not { Mode: ScheduleRuleMode.Generate, UnfinishedPolicy: ScheduleUnfinishedPolicy.Prompt } rule)
+            return;
+
+        var hasOtherUnhandled = await _db.ScheduleEntries
+            .AnyAsync(e => e.UserId == Uid
+                && e.Id != handledEntryId
+                && e.Date < today
+                && e.RuleId == ruleId
+                && e.HandledAt == null
+                && (e.State == ScheduleEntryState.Pending || e.State == ScheduleEntryState.Scheduled));
+        if (hasOtherUnhandled) return;
+
+        var maxSort = await _db.TodoItems
+            .Where(t => t.UserId == Uid && t.Status == TodoStatus.NotStarted)
+            .Select(t => (int?)t.SortOrder).MaxAsync() ?? 0;
+
+        PopulateGeneratedTask(todayEntry, rule, maxSort + 1, now);
+        todayEntry.UpdatedAt = now;
     }
 
     // ==================== 历史 ====================
@@ -1125,6 +1360,7 @@ public class ServerScheduleService : IScheduleService
         Id = r.Id,
         Title = r.Title,
         Mode = r.Mode,
+        UnfinishedPolicy = r.UnfinishedPolicy,
         DaysOfWeek = r.DaysOfWeek,
         StartTime = r.StartTime,
         EndTime = r.EndTime,
@@ -1145,6 +1381,7 @@ public class ServerScheduleService : IScheduleService
         RuleId = e.RuleId,
         RuleTitle = e.Rule?.Title ?? (e.RuleId is null ? "临时安排" : "已删除的规则"),
         RuleMode = e.Rule?.Mode,
+        RuleUnfinishedPolicy = e.Rule?.UnfinishedPolicy,
         TodoItemId = e.TodoItemId,
         // 没有任务时不要显示「任务已删除」——待选就用规则名/临时安排占位
         Title = e.TodoItem?.Title

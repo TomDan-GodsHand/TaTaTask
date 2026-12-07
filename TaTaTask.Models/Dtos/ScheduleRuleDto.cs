@@ -8,6 +8,7 @@ public class ScheduleRuleDto
     public int Id { get; set; }
     public string Title { get; set; } = string.Empty;
     public ScheduleRuleMode Mode { get; set; }
+    public ScheduleUnfinishedPolicy UnfinishedPolicy { get; set; } = ScheduleUnfinishedPolicy.CarryOver;
 
     /// <summary>位掩码：周一 = bit0 … 周日 = bit6。</summary>
     public int DaysOfWeek { get; set; }
@@ -41,6 +42,7 @@ public class SaveScheduleRuleRequest
 {
     public string Title { get; set; } = string.Empty;
     public ScheduleRuleMode Mode { get; set; } = ScheduleRuleMode.Pick;
+    public ScheduleUnfinishedPolicy UnfinishedPolicy { get; set; } = ScheduleUnfinishedPolicy.CarryOver;
     public int DaysOfWeek { get; set; }
     public TimeOnly StartTime { get; set; } = new(9, 0);
     public TimeOnly EndTime { get; set; } = new(10, 0);

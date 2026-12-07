@@ -220,9 +220,10 @@ public sealed class TaTaTaskTools(
         [Description("生效起始日期 yyyy-MM-dd")] string? startDate = null,
         [Description("生效结束日期 yyyy-MM-dd")] string? endDate = null,
         [Description("排序值")] int sortOrder = 0,
-        [Description("生成模式的步骤模板")] string[]? steps = null)
+        [Description("生成模式的步骤模板")] string[]? steps = null,
+        [Description("生成模式的未完成策略：carryOver（自动顺延，默认）/ prompt（手动确认）/ discard（当日作废）/ keepAndRecreate（保留并新建）")] string? unfinishedPolicy = null)
         => Wrap(async () => await schedule.CreateRuleAsync(BuildRuleRequest(
-            title, mode, days, daysOfWeek, startTime, endTime, tags, isActive, startDate, endDate, sortOrder, steps)));
+            title, mode, unfinishedPolicy, days, daysOfWeek, startTime, endTime, tags, isActive, startDate, endDate, sortOrder, steps)));
 
     [McpServerTool(Name = "update_schedule_rule", Destructive = false)]
     [Description("更新周规则；未传的字段沿用原值。")]
@@ -241,10 +242,11 @@ public sealed class TaTaTaskTools(
         [Description("排序值")] int? sortOrder = null,
         [Description("步骤模板")] string[]? steps = null,
         [Description("清除生效起始日期")] bool clearStartDate = false,
-        [Description("清除生效结束日期")] bool clearEndDate = false)
+        [Description("清除生效结束日期")] bool clearEndDate = false,
+        [Description("生成模式的未完成策略：carryOver / prompt / discard / keepAndRecreate")] string? unfinishedPolicy = null)
         => Wrap(async () => await schedule.PatchRuleAsync(id, new PatchScheduleRuleApiRequest
         {
-            Title = title, Mode = mode, Days = days, DaysOfWeek = daysOfWeek,
+            Title = title, Mode = mode, UnfinishedPolicy = unfinishedPolicy, Days = days, DaysOfWeek = daysOfWeek,
             StartTime = startTime, EndTime = endTime, Tags = tags, IsActive = isActive,
             StartDate = ParseDate(startDate), EndDate = ParseDate(endDate),
             ClearStartDate = clearStartDate, ClearEndDate = clearEndDate,
@@ -309,6 +311,11 @@ public sealed class TaTaTaskTools(
     [Description("无子步骤的日程项直接完成。")]
     public Task<CallToolResult> CompleteScheduleEntry([Description("日程项 Id")] int entryId)
         => Wrap(async () => await schedule.CompleteEntryAsync(entryId));
+
+    [McpServerTool(Name = "generate_schedule_entry_task", Destructive = false)]
+    [Description("在生成模式「手动确认」策略下，为今日待定日程项直接按模板生成新任务。")]
+    public Task<CallToolResult> GenerateScheduleEntryTask([Description("日程项 Id")] int entryId)
+        => Wrap(async () => await schedule.GenerateEntryTaskAsync(entryId));
 
     [McpServerTool(Name = "create_manual_entry", Destructive = false)]
     [Description("手动加一条临时日程项。填标题则自动建卡并排上，不填则留作待选。")]
@@ -376,12 +383,13 @@ public sealed class TaTaTaskTools(
     // ---------------- 辅助 ----------------
 
     private static SaveScheduleRuleApiRequest BuildRuleRequest(
-        string title, string mode, string[]? days, int? daysOfWeek,
+        string title, string mode, string? unfinishedPolicy, string[]? days, int? daysOfWeek,
         string? startTime, string? endTime, string[]? tags, bool isActive,
         string? startDate, string? endDate, int sortOrder, string[]? steps) => new()
         {
             Title = title,
             Mode = mode,
+            UnfinishedPolicy = unfinishedPolicy,
             Days = days,
             DaysOfWeek = daysOfWeek,
             StartTime = startTime,

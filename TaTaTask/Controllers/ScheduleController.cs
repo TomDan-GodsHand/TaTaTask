@@ -114,6 +114,13 @@ public class ScheduleController : ControllerBase
         return dto is null ? BadRequest("该日程项不适用直接完成（可能含有子步骤）") : dto;
     }
 
+    [HttpPost("entries/{id:int}/generate")]
+    public async Task<ActionResult<TodayScheduleDto>> GenerateEntryTask(int id)
+    {
+        var dto = await _service.GenerateEntryTaskAsync(id);
+        return dto is null ? BadRequest("该日程项当前无法直接生成任务") : dto;
+    }
+
     [HttpPost("rules/{id:int}/skip-today")]
     public async Task<ActionResult<TodayScheduleDto>> SkipToday(int id)
     {

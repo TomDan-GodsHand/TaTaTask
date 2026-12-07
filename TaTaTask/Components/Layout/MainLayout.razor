@@ -21,22 +21,20 @@
                            Color="@(IsActive("tatatask") ? Color.Primary : Color.Inherit)"
                            Style="@(IsActive("tatatask") ? "font-weight:bold;" : null)"
                            StartIcon="@Icons.Material.Filled.Dashboard" Class="nav-btn mr-1"><span class="nav-btn-label">看板</span></MudButton>
-                <MudButton Href="archive" Variant="Variant.Text"
-                           Color="@(IsActive("archive") ? Color.Primary : Color.Inherit)"
-                           Style="@(IsActive("archive") ? "font-weight:bold;" : null)"
-                           StartIcon="@Icons.Material.Filled.Archive" Class="nav-btn mr-1"><span class="nav-btn-label">归档</span></MudButton>
-                <MudButton Href="schedule" Variant="Variant.Text"
-                           Color="@(IsActive("schedule") ? Color.Primary : Color.Inherit)"
-                           Style="@(IsActive("schedule") ? "font-weight:bold;" : null)"
-                           StartIcon="@Icons.Material.Filled.Today" Class="nav-btn mr-1"><span class="nav-btn-label">日程</span></MudButton>
-                <MudButton Href="stats" Variant="Variant.Text"
-                           Color="@(IsActive("stats") ? Color.Primary : Color.Inherit)"
-                           Style="@(IsActive("stats") ? "font-weight:bold;" : null)"
-                           StartIcon="@Icons.Material.Filled.BarChart" Class="nav-btn mr-1"><span class="nav-btn-label">统计</span></MudButton>
-                <MudButton Href="feedback" Variant="Variant.Text"
-                           Color="@(IsActive("feedback") ? Color.Primary : Color.Inherit)"
-                           Style="@(IsActive("feedback") ? "font-weight:bold;" : null)"
-                           StartIcon="@Icons.Material.Filled.Feedback" Class="nav-btn mr-3"><span class="nav-btn-label">反馈</span></MudButton>
+                <details class="user-menu nav-apps-menu mr-2">
+                    <summary class="nav-apps-summary @(IsAnyActive("schedule", "stats", "archive") ? "is-active" : "")"
+                             title="日程 / 统计 / 归档" aria-label="日程 / 统计 / 归档">
+                        <MudIcon Icon="@Icons.Material.Filled.Apps" />
+                    </summary>
+                    <MudPaper Elevation="8" Class="user-dropdown">
+                        <MudMenuItem Href="/schedule" Icon="@Icons.Material.Filled.Today"
+                                     IconColor="@(IsActive("schedule") ? Color.Primary : Color.Default)">日程</MudMenuItem>
+                        <MudMenuItem Href="/stats" Icon="@Icons.Material.Filled.BarChart"
+                                     IconColor="@(IsActive("stats") ? Color.Primary : Color.Default)">统计</MudMenuItem>
+                        <MudMenuItem Href="/archive" Icon="@Icons.Material.Filled.Archive"
+                                     IconColor="@(IsActive("archive") ? Color.Primary : Color.Default)">归档</MudMenuItem>
+                    </MudPaper>
+                </details>
                 <details class="user-menu">
                     <summary class="user-menu-summary">
                         @authState.User.Identity?.Name <span class="user-menu-arrow">▾</span>
@@ -44,6 +42,7 @@
                     <MudPaper Elevation="8" Class="user-dropdown">
                         <MudMenuItem Href="/settings">设置</MudMenuItem>
                         <MudMenuItem Href="/integrations">外部接入</MudMenuItem>
+                        <MudMenuItem Href="/feedback">反馈</MudMenuItem>
                         <MudDivider Class="my-1" />
                         <MudMenuItem Href="/Account/Logout">登出</MudMenuItem>
                     </MudPaper>
@@ -54,9 +53,16 @@
                            Color="@(IsActive("feedback") ? Color.Primary : Color.Inherit)"
                            Style="@(IsActive("feedback") ? "font-weight:bold;" : null)"
                            StartIcon="@Icons.Material.Filled.Feedback" Class="nav-btn mr-2"><span class="nav-btn-label">反馈</span></MudButton>
-                <MudLink Href="login" Color="Color.Inherit">登录</MudLink>
+                <MudLink Href="login" Color="Color.Inherit" Class="mr-1">登录</MudLink>
             </NotAuthorized>
         </AuthorizeView>
+        <MudIconButton Icon="@Icons.Custom.Brands.GitHub"
+                       Color="Color.Inherit"
+                       Href="https://github.com/TomDan-GodsHand/TaTaTask"
+                       Target="_blank"
+                       rel="noopener noreferrer"
+                       title="GitHub 仓库"
+                       aria-label="GitHub 仓库" />
         <ThemeToggle @rendermode="InteractiveAuto"
                      InitialMode="@InitialThemeMode"
                      InitialDarkMode="@InitialDarkMode" />
@@ -113,6 +119,9 @@
 
     private bool IsActive(string page)
     => new Uri(Nav.Uri).AbsolutePath.TrimEnd('/').Equals("/" + page, StringComparison.OrdinalIgnoreCase);
+
+    private bool IsAnyActive(params string[] pages)
+        => pages.Any(IsActive);
 
     private void Logout()
     {
