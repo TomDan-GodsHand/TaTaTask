@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "TaTaTask",
-  "short_name": "TaTaTask",
+  "name": "TaTaTask 獭獭待办",
+  "short_name": "獭獭待办",
   "description": "自托管看板式个人任务与日程管理应用",
   "start_url": "/",
   "scope": "/",

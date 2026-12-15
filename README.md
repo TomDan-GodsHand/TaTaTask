@@ -2,7 +2,7 @@
   <img src="TaTaTask/wwwroot/img/logo.png" alt="TaTaTask" height="80" />
 </p>
 
-<h1 align="center">TaTaTask</h1>
+<h1 align="center">TaTaTask · 獭獭待办</h1>
 
 外部网页与 AI agent 接入：参见 [Web API / MCP 接入说明](docs/external-api.md)。
 
