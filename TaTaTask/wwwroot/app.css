@@ -873,3 +873,97 @@ h1:focus {
 [data-theme="dark"] .week-col:hover {
     background-color: rgba(255, 255, 255, 0.025);
 }
+
+/* ==================== PWA 启动加载动画 ==================== */
+
+.app-splash {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: #FFFFFF;
+    transition: opacity 0.28s ease, visibility 0.28s ease;
+}
+
+.app-splash.is-hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+[data-theme="dark"] .app-splash {
+    background-color: #0F1F18;
+}
+
+.splash-loading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 60vh;
+    padding: 36px 20px;
+}
+
+.splash-logo {
+    width: 210px;
+    max-width: 62vw;
+    height: auto;
+    display: block;
+    user-select: none;
+    pointer-events: none;
+    -webkit-mask-image: linear-gradient(
+        90deg,
+        rgba(0, 0, 0, 0.22) 0%,
+        rgba(0, 0, 0, 0.32) 14%,
+        rgba(0, 0, 0, 0.62) 28%,
+        rgba(0, 0, 0, 0.92) 41%,
+        rgba(0, 0, 0, 1) 50%,
+        rgba(0, 0, 0, 0.92) 59%,
+        rgba(0, 0, 0, 0.62) 72%,
+        rgba(0, 0, 0, 0.32) 86%,
+        rgba(0, 0, 0, 0.22) 100%
+    );
+    mask-image: linear-gradient(
+        90deg,
+        rgba(0, 0, 0, 0.22) 0%,
+        rgba(0, 0, 0, 0.32) 14%,
+        rgba(0, 0, 0, 0.62) 28%,
+        rgba(0, 0, 0, 0.92) 41%,
+        rgba(0, 0, 0, 1) 50%,
+        rgba(0, 0, 0, 0.92) 59%,
+        rgba(0, 0, 0, 0.62) 72%,
+        rgba(0, 0, 0, 0.32) 86%,
+        rgba(0, 0, 0, 0.22) 100%
+    );
+    -webkit-mask-size: 360px 100%;
+    mask-size: 360px 100%;
+    -webkit-mask-repeat: repeat-x;
+    mask-repeat: repeat-x;
+    animation: splash-logo-wave 2.6s linear infinite;
+}
+
+[data-theme="dark"] .splash-logo {
+    filter: brightness(1.18);
+}
+
+@keyframes splash-logo-wave {
+    from {
+        -webkit-mask-position: -360px 0;
+        mask-position: -360px 0;
+    }
+    to {
+        -webkit-mask-position: 0 0;
+        mask-position: 0 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .splash-logo {
+        -webkit-mask-image: none;
+        mask-image: none;
+        animation: none;
+        opacity: 0.85;
+    }
+}

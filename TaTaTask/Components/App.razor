@@ -46,6 +46,8 @@
                 root.setAttribute('data-theme', t);
                 root.setAttribute('data-bs-theme', t);
                 root.style.colorScheme = t;
+                var tc = document.querySelector('meta[name="theme-color"]');
+                if (tc) tc.setAttribute('content', dark ? '#12291F' : '#10C8A3');
                 writeCookies(m, dark);
                 return { mode: m, systemDark: sys };
             }
@@ -106,10 +108,20 @@
     <ImportMap />
     <meta name="baidu-site-verification" content="codeva-UxCPO9iLUL" />
     <link rel="icon" type="image/png" href="favicon.png" />
+    <link rel="apple-touch-icon" href="pwa-icon-192.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="theme-color" content="@(ThemeAttr == "dark" ? "#12291F" : "#10C8A3")" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="TaTaTask" />
     <HeadOutlet />
 </head>
 
 <body>
+    <div id="app-splash" class="app-splash" role="status" aria-label="正在加载 TaTaTask">
+        <img class="splash-logo" src="img/logo-splash.png" alt="TaTaTask" />
+    </div>
     <Routes />
     <ReconnectModal />
     <script src="@Assets["_framework/blazor.web.js"]"></script>
@@ -154,6 +166,29 @@
                 if (window.tatataskTheme) window.tatataskTheme.apply();
             });
         }
+        (function () {
+            function dismissSplash() {
+                var el = document.getElementById('app-splash');
+                if (!el || el.classList.contains('is-hidden')) return;
+                el.classList.add('is-hidden');
+                setTimeout(function () {
+                    if (el && el.parentNode) el.parentNode.removeChild(el);
+                }, 320);
+            }
+            if (document.readyState === 'complete') {
+                requestAnimationFrame(dismissSplash);
+            } else {
+                window.addEventListener('load', function () {
+                    requestAnimationFrame(dismissSplash);
+                }, { once: true });
+            }
+            setTimeout(dismissSplash, 4000);
+            if ('serviceWorker' in navigator) {
+                window.addEventListener('load', function () {
+                    navigator.serviceWorker.register('/sw.js').catch(function () { });
+                }, { once: true });
+            }
+        })();
     </script>
 </body>
 

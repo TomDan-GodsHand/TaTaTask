@@ -196,16 +196,22 @@ namespace TaTaTask
                 await next(context);
             });
             app.UseAuthentication();
-            // CDN 只缓存静态资源；令牌响应、用户页面和实时连接不能进入共享缓存。
+            // CDN 只缓存静态资源；令牌响应、用户页面、实时连接和 Service Worker 不能进入共享缓存。
             app.Use(async (context, next) =>
             {
-                if (context.User.Identity?.IsAuthenticated == true
+                if (context.Request.Path.Equals("/sw.js", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+                }
+                else if (context.User.Identity?.IsAuthenticated == true
                     || context.Request.Path.StartsWithSegments("/api")
                     || context.Request.Path.StartsWithSegments("/mcp")
                     || context.Request.Path.StartsWithSegments("/openapi")
                     || context.Request.Path.StartsWithSegments("/_blazor")
                     || context.Request.Path.StartsWithSegments("/hubs"))
+                {
                     context.Response.Headers.CacheControl = "no-store";
+                }
                 await next(context);
             });
             app.UseAuthorization();
