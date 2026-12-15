@@ -893,6 +893,10 @@ h1:focus {
     pointer-events: none;
 }
 
+html[data-app-booted="1"] .app-splash {
+    display: none !important;
+}
+
 [data-theme="dark"] .app-splash {
     background-color: #0F1F18;
 }

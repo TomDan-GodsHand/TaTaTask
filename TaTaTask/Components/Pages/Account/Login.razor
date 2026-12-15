@@ -16,7 +16,7 @@
     <MudPaper Elevation="3" Class="pa-8">
         <MudText Typo="Typo.h5" Align="Align.Center" Class="mb-6">登录 TaTaTask</MudText>
 
-        <EditForm Model="Input" OnValidSubmit="LoginUser" FormName="login" method="post">
+        <EditForm Model="Input" OnValidSubmit="LoginUser" FormName="login" method="post" data-enhance="false">
             <DataAnnotationsValidator />
 
             @if (!string.IsNullOrEmpty(_error))
@@ -25,13 +25,13 @@
             }
 
             <div class="mb-3">
-                <label class="form-label">用户名</label>
-                <InputText class="form-control" @bind-Value="Input.Username" autocomplete="username" />
+                <label class="form-label" for="login-username">用户名</label>
+                <InputText id="login-username" class="form-control" @bind-Value="Input.Username" autocomplete="username" />
                 <ValidationMessage For="@(() => Input.Username)" />
             </div>
             <div class="mb-3">
-                <label class="form-label">密码</label>
-                <InputText type="password" class="form-control" @bind-Value="Input.Password" autocomplete="current-password" />
+                <label class="form-label" for="login-password">密码</label>
+                <InputText id="login-password" type="password" class="form-control" @bind-Value="Input.Password" autocomplete="current-password" />
                 <ValidationMessage For="@(() => Input.Password)" />
             </div>
 
@@ -68,7 +68,10 @@
             new("IsAdmin", user.IsAdmin.ToString()),
         };
         var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
-        await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+        await HttpContext.SignInAsync(
+            CookieAuthenticationDefaults.AuthenticationScheme,
+            new ClaimsPrincipal(identity),
+            new AuthenticationProperties { IsPersistent = true });
 
         Nav.NavigateTo(string.IsNullOrWhiteSpace(ReturnUrl) ? "tatatask" : ReturnUrl);
     }

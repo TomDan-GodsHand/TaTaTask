@@ -17,7 +17,7 @@
     <MudPaper Elevation="3" Class="pa-8">
         <MudText Typo="Typo.h5" Align="Align.Center" Class="mb-6">注册 TaTaTask</MudText>
 
-        <EditForm Model="Input" OnValidSubmit="RegisterUser" FormName="register" method="post">
+        <EditForm Model="Input" OnValidSubmit="RegisterUser" FormName="register" method="post" data-enhance="false">
             <DataAnnotationsValidator />
 
             @if (!string.IsNullOrEmpty(_error))
@@ -26,18 +26,18 @@
             }
 
             <div class="mb-3">
-                <label class="form-label">用户名</label>
-                <InputText class="form-control" @bind-Value="Input.Username" autocomplete="username" />
+                <label class="form-label" for="reg-username">用户名</label>
+                <InputText id="reg-username" class="form-control" @bind-Value="Input.Username" autocomplete="username" />
                 <ValidationMessage For="@(() => Input.Username)" />
             </div>
             <div class="mb-3">
-                <label class="form-label">密码</label>
-                <InputText type="password" class="form-control" @bind-Value="Input.Password" autocomplete="new-password" />
+                <label class="form-label" for="reg-password">密码</label>
+                <InputText id="reg-password" type="password" class="form-control" @bind-Value="Input.Password" autocomplete="new-password" />
                 <ValidationMessage For="@(() => Input.Password)" />
             </div>
             <div class="mb-3">
-                <label class="form-label">确认密码</label>
-                <InputText type="password" class="form-control" @bind-Value="Input.ConfirmPassword" autocomplete="new-password" />
+                <label class="form-label" for="reg-confirm">确认密码</label>
+                <InputText id="reg-confirm" type="password" class="form-control" @bind-Value="Input.ConfirmPassword" autocomplete="new-password" />
                 <ValidationMessage For="@(() => Input.ConfirmPassword)" />
             </div>
 
@@ -88,7 +88,10 @@
             new(ClaimTypes.Name, user.Username),
         };
         var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
-        await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+        await HttpContext.SignInAsync(
+            CookieAuthenticationDefaults.AuthenticationScheme,
+            new ClaimsPrincipal(identity),
+            new AuthenticationProperties { IsPersistent = true });
 
         Nav.NavigateTo("tatatask");
     }

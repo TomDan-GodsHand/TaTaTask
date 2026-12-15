@@ -161,19 +161,17 @@
             });
             observer.observe(document.body, { childList: true, subtree: true });
         })();
-        if (window.Blazor && Blazor.addEventListener) {
-            Blazor.addEventListener('enhancedload', function () {
-                if (window.tatataskTheme) window.tatataskTheme.apply();
-            });
-        }
         (function () {
+            function removeSplashImmediate() {
+                var el = document.getElementById('app-splash');
+                if (el && el.parentNode) el.parentNode.removeChild(el);
+            }
             function dismissSplash() {
+                document.documentElement.setAttribute('data-app-booted', '1');
                 var el = document.getElementById('app-splash');
                 if (!el || el.classList.contains('is-hidden')) return;
                 el.classList.add('is-hidden');
-                setTimeout(function () {
-                    if (el && el.parentNode) el.parentNode.removeChild(el);
-                }, 320);
+                setTimeout(removeSplashImmediate, 320);
             }
             if (document.readyState === 'complete') {
                 requestAnimationFrame(dismissSplash);
@@ -183,6 +181,13 @@
                 }, { once: true });
             }
             setTimeout(dismissSplash, 4000);
+            if (window.Blazor && Blazor.addEventListener) {
+                Blazor.addEventListener('enhancedload', function () {
+                    if (window.tatataskTheme) window.tatataskTheme.apply();
+                    document.documentElement.setAttribute('data-app-booted', '1');
+                    removeSplashImmediate();
+                });
+            }
             if ('serviceWorker' in navigator) {
                 window.addEventListener('load', function () {
                     navigator.serviceWorker.register('/sw.js').catch(function () { });
