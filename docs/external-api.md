@@ -242,6 +242,7 @@ curl "https://tasks.example.com/api/v1/tasks?status=inProgress&tag=工作&page=1
 | POST | `/schedule/entries/{id}/steps/{stepId}/toggle` | 勾/取消今日步骤，推进完成链条 |
 | POST | `/schedule/entries/{id}/complete` | 无子步骤的条目直接完成 |
 | POST | `/schedule/entries/{id}/carry-over` | 昨日未完成项排进今天 |
+| POST | `/schedule/entries/{id}/ignore` | 手动忽略昨日未完成项（仅收起提醒，不修改任务） |
 | POST | `/schedule/entries/{id}/freeze` | 冻结关联任务 |
 | DELETE | `/schedule/entries/{id}/task` | 删除关联任务 |
 
@@ -346,9 +347,9 @@ npx -y mcp-remote https://tasks.example.com/mcp --header "Authorization: Bearer 
 | `create_manual_entry` / `update_manual_entry` / `delete_manual_entry` | 临时安排增改删 |
 | `delete_entry_task` | 删除日程关联任务 |
 | `skip_rule_today` | 跳过今天 |
-| `carry_over_entry` / `freeze_entry_task` | 昨日未完成处置 |
+| `carry_over_entry` / `ignore_unfinished_entry` / `freeze_entry_task` | 昨日未完成处置 |
 
-共 37 个工具。业务、参数、权限错误同时设置 `isError: true`，并返回 `structuredContent: {error,status,message}`；成功也返回结构化 JSON。所有外部写命令在同一个事务中执行，提交后通知同账号网页；通知失败不撤销已提交结果。
+共 39 个工具。业务、参数、权限错误同时设置 `isError: true`，并返回 `structuredContent: {error,status,message}`；成功也返回结构化 JSON。所有外部写命令在同一个事务中执行，提交后通知同账号网页；通知失败不撤销已提交结果。
 
 工具结果中的时间同样是带偏移的 ISO 8601；数值枚举用可读字符串（如 `notStarted`、`inProgress`）。
 

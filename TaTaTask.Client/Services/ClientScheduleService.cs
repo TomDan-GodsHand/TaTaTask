@@ -114,6 +114,12 @@ public class ClientScheduleService : IScheduleService
         return resp.IsSuccessStatusCode ? await resp.Content.ReadFromJsonAsync<TodayScheduleDto>() : null;
     }
 
+    public async Task<TodayScheduleDto?> IgnoreUnfinishedAsync(int entryId)
+    {
+        var resp = await _http.PostAsync($"api/schedule/entries/{entryId}/ignore", null);
+        return resp.IsSuccessStatusCode ? await resp.Content.ReadFromJsonAsync<TodayScheduleDto>() : null;
+    }
+
     public async Task<TodayScheduleDto?> FreezeEntryTaskAsync(int entryId)
     {
         var resp = await _http.PostAsync($"api/schedule/entries/{entryId}/freeze", null);

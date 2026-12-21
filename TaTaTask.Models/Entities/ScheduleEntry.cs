@@ -44,7 +44,7 @@ public class ScheduleEntry
     public ScheduleEntryState State { get; set; } = ScheduleEntryState.Pending;
 
     /// <summary>
-    /// 「昨日未完成」里被处置过的时间（顺延 / 冻结 / 删除）。
+    /// 「昨日未完成」里被处置过的时间（顺延 / 冻结 / 删除 / 忽略）。
     /// 非空表示该条不再出现在待处理列表，但历史记录原样保留。
     /// </summary>
     public DateTime? HandledAt { get; set; }

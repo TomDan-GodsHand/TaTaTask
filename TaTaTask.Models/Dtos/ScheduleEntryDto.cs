@@ -65,7 +65,7 @@ public class TodayScheduleDto
     /// <summary>今天的日程项，按时段升序。</summary>
     public List<ScheduleEntryDto> Entries { get; set; } = new();
 
-    /// <summary>今天之前的未完成项（待处置：排进今天 / 冻结 / 删除）。</summary>
+    /// <summary>今天之前的未完成项（待处置：排进今天 / 忽略 / 冻结 / 删除）。</summary>
     public List<ScheduleEntryDto> Unfinished { get; set; } = new();
 
     /// <summary>当前时段命中的日程项 Id；没有则为空。</summary>

@@ -342,6 +342,11 @@ public sealed class TaTaTaskTools(
     public Task<CallToolResult> CarryOverEntry([Description("日程项 Id")] int entryId)
         => Wrap(async () => await schedule.CarryOverAsync(entryId));
 
+    [McpServerTool(Name = "ignore_unfinished_entry", Destructive = false, Idempotent = true)]
+    [Description("手动忽略昨日未完成项：只收起本次提醒，不修改关联任务或步骤。")]
+    public Task<CallToolResult> IgnoreUnfinishedEntry([Description("日程项 Id")] int entryId)
+        => Wrap(async () => await schedule.IgnoreUnfinishedAsync(entryId));
+
     [McpServerTool(Name = "freeze_entry_task", Destructive = false)]
     [Description("冻结昨日未完成项关联的任务。")]
     public Task<CallToolResult> FreezeEntryTask([Description("日程项 Id")] int entryId)

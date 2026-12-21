@@ -246,4 +246,178 @@ public sealed class ScheduleUnfinishedPolicyTests
         Assert.Equal(oldTask.Id, carriedToday.TodoItemId);
         Assert.Equal(1, await db.TodoItems.CountAsync(t => t.SourceRuleId == rule.Id));
     }
+
+    [Fact]
+    public async Task Ignore_hides_only_the_selected_unfinished_entry_without_touching_its_task()
+    {
+        var (conn, db, schedule, userId, today) = await CreateContextAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var (rule, oldTask, oldEntry) = await SeedYesterdayUnfinishedAsync(
+            db, userId, today, ScheduleUnfinishedPolicy.KeepAndRecreate, completeFirstStep: true);
+        var pendingEntry = new ScheduleEntry
+        {
+            UserId = userId,
+            Date = today.AddDays(-2),
+            StartTime = new TimeOnly(8, 0),
+            EndTime = new TimeOnly(8, 30),
+            State = ScheduleEntryState.Pending,
+            TitleSnapshot = "昨天没挑的任务",
+            CreatedAt = DateTime.UtcNow.AddDays(-2),
+            UpdatedAt = DateTime.UtcNow.AddDays(-2),
+        };
+        db.ScheduleEntries.Add(pendingEntry);
+        await db.SaveChangesAsync();
+
+        var before = await schedule.GetTodayAsync();
+        Assert.Equal(2, before.Unfinished.Count);
+        var beforeTask = await db.TodoItems.AsNoTracking().Include(t => t.Steps).SingleAsync(t => t.Id == oldTask.Id);
+        var beforeTodayTaskId = Assert.Single(before.Entries).TodoItemId;
+        Assert.NotNull(beforeTodayTaskId);
+        Assert.NotEqual(oldTask.Id, beforeTodayTaskId);
+
+        var afterIgnore = await schedule.IgnoreUnfinishedAsync(oldEntry.Id);
+        Assert.NotNull(afterIgnore);
+        var remaining = Assert.Single(afterIgnore!.Unfinished);
+        Assert.Equal(pendingEntry.Id, remaining.Id);
+
+        var handled = await db.ScheduleEntries.AsNoTracking().SingleAsync(e => e.Id == oldEntry.Id);
+        Assert.NotNull(handled.HandledAt);
+        Assert.Equal(ScheduleEntryState.Scheduled, handled.State);
+        Assert.Equal(oldTask.Id, handled.TodoItemId);
+        Assert.Equal(rule.Title, handled.TitleSnapshot);
+
+        var afterTask = await db.TodoItems.AsNoTracking().Include(t => t.Steps).SingleAsync(t => t.Id == oldTask.Id);
+        Assert.Equal(TodoStatus.InProgress, afterTask.Status);
+        Assert.False(afterTask.IsArchived);
+        Assert.Equal(beforeTask.Title, afterTask.Title);
+        Assert.Equal(
+            beforeTask.Steps.OrderBy(s => s.SortOrder).Select(s => (s.Title, s.IsCompleted)),
+            afterTask.Steps.OrderBy(s => s.SortOrder).Select(s => (s.Title, s.IsCompleted)));
+        Assert.Equal(beforeTodayTaskId, Assert.Single(afterIgnore.Entries).TodoItemId);
+
+        // 幂等：重复忽略不会改写首次处理时间。
+        var again = await schedule.IgnoreUnfinishedAsync(oldEntry.Id);
+        Assert.NotNull(again);
+        Assert.Equal(handled.HandledAt,
+            (await db.ScheduleEntries.AsNoTracking().SingleAsync(e => e.Id == oldEntry.Id)).HandledAt);
+
+        // 昨日未完成也包含没有任务的「待选」条目，同样可以只收起提醒。
+        var afterPendingIgnore = await schedule.IgnoreUnfinishedAsync(pendingEntry.Id);
+        Assert.NotNull(afterPendingIgnore);
+        Assert.Empty(afterPendingIgnore!.Unfinished);
+        var handledPending = await db.ScheduleEntries.AsNoTracking().SingleAsync(e => e.Id == pendingEntry.Id);
+        Assert.NotNull(handledPending.HandledAt);
+        Assert.Equal(ScheduleEntryState.Pending, handledPending.State);
+        Assert.Null(handledPending.TodoItemId);
+    }
+
+    [Fact]
+    public async Task Ignore_waits_for_all_prompt_entries_then_resolves_today_pending()
+    {
+        var (conn, db, schedule, userId, today) = await CreateContextAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var (rule, oldTask, oldEntry) = await SeedYesterdayUnfinishedAsync(
+            db, userId, today, ScheduleUnfinishedPolicy.Prompt);
+        var olderEntry = new ScheduleEntry
+        {
+            UserId = userId,
+            Date = today.AddDays(-2),
+            RuleId = rule.Id,
+            StartTime = rule.StartTime,
+            EndTime = rule.EndTime,
+            State = ScheduleEntryState.Scheduled,
+            TodoItemId = oldTask.Id,
+            TitleSnapshot = oldTask.Title,
+            CreatedAt = DateTime.UtcNow.AddDays(-2),
+            UpdatedAt = DateTime.UtcNow.AddDays(-2),
+            Steps = oldEntry.Steps.OrderBy(s => s.SortOrder).Select(s => new ScheduleEntryStep
+            {
+                TodoStepId = s.TodoStepId,
+                SortOrder = s.SortOrder,
+            }).ToList(),
+        };
+        db.ScheduleEntries.Add(olderEntry);
+        await db.SaveChangesAsync();
+
+        var before = await schedule.GetTodayAsync();
+        Assert.Equal(2, before.Unfinished.Count);
+        var pendingToday = Assert.Single(before.Entries);
+        Assert.Equal(ScheduleEntryState.Pending, pendingToday.State);
+
+        // 同规则还有另一条未处理项时，今日待定继续等待。
+        var afterFirst = await schedule.IgnoreUnfinishedAsync(oldEntry.Id);
+        Assert.NotNull(afterFirst);
+        Assert.Equal(olderEntry.Id, Assert.Single(afterFirst!.Unfinished).Id);
+        var stillPending = Assert.Single(afterFirst.Entries);
+        Assert.Equal(ScheduleEntryState.Pending, stillPending.State);
+        Assert.Null(stillPending.TodoItemId);
+
+        // 最后一条被忽略后，Prompt 的等待条件解除，今日条目按模板生成新任务。
+        var afterSecond = await schedule.IgnoreUnfinishedAsync(olderEntry.Id);
+        Assert.NotNull(afterSecond);
+        Assert.Empty(afterSecond!.Unfinished);
+        var scheduledToday = Assert.Single(afterSecond.Entries);
+        Assert.Equal(ScheduleEntryState.Scheduled, scheduledToday.State);
+        Assert.NotNull(scheduledToday.TodoItemId);
+        Assert.NotEqual(oldTask.Id, scheduledToday.TodoItemId);
+
+        // 被忽略的旧任务仍留在看板，状态和步骤未被修改。
+        var preservedTask = await db.TodoItems.AsNoTracking().Include(t => t.Steps).SingleAsync(t => t.Id == oldTask.Id);
+        Assert.Equal(TodoStatus.NotStarted, preservedTask.Status);
+        Assert.All(preservedTask.Steps, s => Assert.False(s.IsCompleted));
+        Assert.Equal(2, await db.TodoItems.CountAsync(t => t.SourceRuleId == rule.Id));
+    }
+
+    [Fact]
+    public async Task Ignore_rejects_today_other_users_and_closed_entries()
+    {
+        var (conn, db, schedule, userId, today) = await CreateContextAsync();
+        await using var _ = conn;
+        await using var __ = db;
+
+        var todayDto = await schedule.CreateManualEntryAsync(new CreateManualEntryRequest
+        {
+            Title = "今天的事",
+            StartTime = new TimeOnly(9, 0),
+            EndTime = new TimeOnly(10, 0),
+        });
+        Assert.NotNull(todayDto);
+        var todayEntryId = Assert.Single(todayDto!.Entries).Id;
+
+        var other = new User { Username = "other-ignore-tester", PasswordHash = "unused", TimeZoneId = "Asia/Shanghai" };
+        db.Users.Add(other);
+        await db.SaveChangesAsync();
+
+        var otherEntry = new ScheduleEntry
+        {
+            UserId = other.Id, Date = today.AddDays(-1), StartTime = new TimeOnly(9, 0), EndTime = new TimeOnly(10, 0),
+            State = ScheduleEntryState.Pending,
+        };
+        var completedEntry = new ScheduleEntry
+        {
+            UserId = userId, Date = today.AddDays(-1), StartTime = new TimeOnly(11, 0), EndTime = new TimeOnly(12, 0),
+            State = ScheduleEntryState.Completed,
+        };
+        var skippedEntry = new ScheduleEntry
+        {
+            UserId = userId, Date = today.AddDays(-1), StartTime = new TimeOnly(13, 0), EndTime = new TimeOnly(14, 0),
+            State = ScheduleEntryState.Skipped,
+        };
+        db.ScheduleEntries.AddRange(otherEntry, completedEntry, skippedEntry);
+        await db.SaveChangesAsync();
+
+        Assert.Null(await schedule.IgnoreUnfinishedAsync(todayEntryId));
+        Assert.Null(await schedule.IgnoreUnfinishedAsync(otherEntry.Id));
+        Assert.Null(await schedule.IgnoreUnfinishedAsync(completedEntry.Id));
+        Assert.Null(await schedule.IgnoreUnfinishedAsync(skippedEntry.Id));
+
+        var ids = new[] { todayEntryId, otherEntry.Id, completedEntry.Id, skippedEntry.Id };
+        var untouched = await db.ScheduleEntries.AsNoTracking().Where(e => ids.Contains(e.Id)).ToListAsync();
+        Assert.Equal(4, untouched.Count);
+        Assert.All(untouched, e => Assert.Null(e.HandledAt));
+    }
 }

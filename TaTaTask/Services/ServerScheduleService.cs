@@ -1109,6 +1109,31 @@ public class ServerScheduleService : IScheduleService
         return await BuildTodayAsync(today, tz, tzId);
     }
 
+    public async Task<TodayScheduleDto?> IgnoreUnfinishedAsync(int entryId)
+    {
+        var (tz, tzId) = await GetTzAsync();
+        var today = UserTime.Today(tz);
+        var now = DateTime.UtcNow;
+
+        var entry = await _db.ScheduleEntries
+            .FirstOrDefaultAsync(e => e.Id == entryId && e.UserId == Uid);
+        if (entry is null || entry.Date >= today) return null;
+        if (entry.HandledAt is not null) return await BuildTodayAsync(today, tz, tzId);
+        if (entry.State is not (ScheduleEntryState.Pending or ScheduleEntryState.Scheduled)) return null;
+
+        // 只收起提醒：保留关联任务、步骤、状态以及历史统计口径。
+        entry.HandledAt = now;
+        entry.UpdatedAt = now;
+
+        if (entry.RuleId is { } rid)
+        {
+            await TryMaterializePendingPromptTodayAsync(rid, entry.Id, today, now);
+        }
+
+        await _db.SaveChangesAsync();
+        return await BuildTodayAsync(today, tz, tzId);
+    }
+
     public async Task<TodayScheduleDto?> FreezeEntryTaskAsync(int entryId)
     {
         var (tz, tzId) = await GetTzAsync();
