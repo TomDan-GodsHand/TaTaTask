@@ -84,6 +84,37 @@ public sealed partial class ExternalApiTests
     }
 
     [Fact]
+    public async Task Ignore_schedule_entry_hides_the_unfinished_reminder_and_keeps_the_task()
+    {
+        using var client = fixture.Client(fixture.Writer);
+        using var other = fixture.Client(fixture.Other);
+        var title = "ignore-" + Guid.NewGuid().ToString("N");
+        var entry = Assert.Single((await (await client.PostAsJsonAsync("/api/v1/schedule/entries", new { title }))
+            .Content.ReadFromJsonAsync<TodayScheduleApiDto>())!.Entries, e => e.Title == title);
+        using (var scope = fixture.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<AppDbContext>().ScheduleEntries.Where(e => e.Id == entry.Id)
+                .ExecuteUpdateAsync(update => update.SetProperty(e => e.Date, entry.Date.AddDays(-1)));
+
+        var before = (await client.GetFromJsonAsync<TodayScheduleApiDto>("/api/v1/schedule/today"))!;
+        Assert.Contains(before.Unfinished, e => e.Id == entry.Id);
+        var taskBefore = (await client.GetFromJsonAsync<TaskDto>($"/api/v1/tasks/{entry.TaskId}"))!;
+
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await other.PostAsync($"/api/v1/schedule/entries/{entry.Id}/ignore", null)).StatusCode);
+        var response = await client.PostAsync($"/api/v1/schedule/entries/{entry.Id}/ignore", null);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var after = (await response.Content.ReadFromJsonAsync<TodayScheduleApiDto>())!;
+        Assert.DoesNotContain(after.Unfinished, e => e.Id == entry.Id);
+
+        var taskAfter = (await client.GetFromJsonAsync<TaskDto>($"/api/v1/tasks/{entry.TaskId}"))!;
+        Assert.Equal(taskBefore.Title, taskAfter.Title);
+        Assert.Equal(taskBefore.Status, taskAfter.Status);
+        Assert.Equal(taskBefore.Steps.Count, taskAfter.Steps.Count);
+        var again = await client.PostAsync($"/api/v1/schedule/entries/{entry.Id}/ignore", null);
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+    }
+
+    [Fact]
     public async Task Tags_and_statistics_only_include_the_token_owner_and_are_not_cacheable()
     {
         var tag = Guid.NewGuid().ToString("N");
@@ -464,8 +495,8 @@ public sealed partial class ExternalApiTests
         var task = await Create(client, "mcp gate", "unfinished");
         await using var mcp = await Mcp(fixture.Writer);
         var tools = await mcp.ListToolsAsync();
-        Assert.Equal(37, tools.Count);
-        foreach (var name in new[] { "update_manual_entry", "delete_manual_entry", "delete_entry_task", "unfreeze_task", "reorder_task_steps", "get_stats", "list_tags" })
+        Assert.Equal(39, tools.Count);
+        foreach (var name in new[] { "update_manual_entry", "delete_manual_entry", "delete_entry_task", "ignore_unfinished_entry", "unfreeze_task", "reorder_task_steps", "get_stats", "list_tags" })
             Assert.Contains(tools, t => t.Name == name);
         var blocked = await mcp.CallToolAsync("set_task_status", new Dictionary<string, object?> { ["id"] = task.Id, ["status"] = "done" });
         Assert.True(blocked.IsError);

@@ -137,6 +137,13 @@ public class ScheduleController : ControllerBase
         return dto is null ? NotFound() : dto;
     }
 
+    [HttpPost("entries/{id:int}/ignore")]
+    public async Task<ActionResult<TodayScheduleDto>> IgnoreUnfinished(int id)
+    {
+        var dto = await _service.IgnoreUnfinishedAsync(id);
+        return dto is null ? NotFound() : dto;
+    }
+
     [HttpPost("entries/{id:int}/freeze")]
     public async Task<ActionResult<TodayScheduleDto>> FreezeEntryTask(int id)
     {

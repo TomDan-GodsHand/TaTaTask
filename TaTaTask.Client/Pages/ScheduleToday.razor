@@ -42,6 +42,7 @@ else
     {
         <MudPaper Class="pa-2 mb-3" Elevation="1" Style="border-left:4px solid var(--mud-palette-warning);">
             <MudText Typo="Typo.subtitle2" Class="mb-1">昨日未完成 @_today.Unfinished.Count 项</MudText>
+            <MudText Typo="Typo.caption" Class="d-block mb-2 mud-text-secondary">忽略只会收起提醒，任务仍保留在看板。</MudText>
             @foreach (var u in _today.Unfinished)
             {
                 <div class="d-flex align-center mb-1" style="gap:4px; flex-wrap:wrap;">
@@ -49,6 +50,10 @@ else
                     <MudText Typo="Typo.body2" Style="flex:1; min-width:80px;">@u.Title</MudText>
                     <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary"
                                OnClick="@(() => CarryOverAsync(u.Id))">排进今天</MudButton>
+                    <MudButton Size="Size.Small" Variant="Variant.Text"
+                               title="只收起本项提醒，不修改看板任务"
+                               aria-label="@($"忽略 {u.Title} 的未完成提醒")"
+                               OnClick="@(() => IgnoreUnfinishedAsync(u.Id))">忽略</MudButton>
                     <MudButton Size="Size.Small" Variant="Variant.Text"
                                OnClick="@(() => FreezeAsync(u.Id))">冻结</MudButton>
                     <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error"
@@ -428,6 +433,9 @@ else
 
     private Task CarryOverAsync(int entryId)
         => ApplyAsync(() => ScheduleService.CarryOverAsync(entryId));
+
+    private Task IgnoreUnfinishedAsync(int entryId)
+        => ApplyAsync(() => ScheduleService.IgnoreUnfinishedAsync(entryId));
 
     private Task FreezeAsync(int entryId)
         => ApplyAsync(() => ScheduleService.FreezeEntryTaskAsync(entryId));

@@ -118,6 +118,11 @@ public sealed class ScheduleApiController(ScheduleApiService schedule) : Control
     [Authorize(Policy = ApiTokenDefaults.PolicyWrite)]
     public Task<TodayScheduleApiDto> CarryOver(int id) => schedule.CarryOverAsync(id);
 
+    /// <summary>手动忽略昨日未完成项（仅收起提醒，不修改任务）。</summary>
+    [HttpPost("entries/{id:int}/ignore")]
+    [Authorize(Policy = ApiTokenDefaults.PolicyWrite)]
+    public Task<TodayScheduleApiDto> IgnoreUnfinished(int id) => schedule.IgnoreUnfinishedAsync(id);
+
     /// <summary>冻结昨日未完成项关联的任务。</summary>
     [HttpPost("entries/{id:int}/freeze")]
     [Authorize(Policy = ApiTokenDefaults.PolicyWrite)]

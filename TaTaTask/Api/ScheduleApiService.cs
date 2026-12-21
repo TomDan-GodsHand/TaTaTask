@@ -230,6 +230,14 @@ public sealed class ScheduleApiService
             return ToTodayDto(dto, await _ctx.GetTimeZoneAsync());
         });
 
+    public Task<TodayScheduleApiDto> IgnoreUnfinishedAsync(int entryId)
+        => _commands.ExecuteAsync(async () =>
+        {
+            var dto = await _schedule.IgnoreUnfinishedAsync(entryId)
+                ?? throw ApiException.NotFound("日程项不存在");
+            return ToTodayDto(dto, await _ctx.GetTimeZoneAsync());
+        });
+
     public Task<TodayScheduleApiDto> FreezeEntryTaskAsync(int entryId)
         => _commands.ExecuteAsync(async () =>
         {

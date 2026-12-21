@@ -46,6 +46,8 @@ public interface IScheduleService
 
     // ---------- 昨日未完成的处置 ----------
     Task<TodayScheduleDto?> CarryOverAsync(int entryId);
+    /// <summary>忽略一条昨日未完成项：只收起提醒，不修改关联任务或步骤。</summary>
+    Task<TodayScheduleDto?> IgnoreUnfinishedAsync(int entryId);
     Task<TodayScheduleDto?> FreezeEntryTaskAsync(int entryId);
     Task<TodayScheduleDto?> DeleteEntryTaskAsync(int entryId);
 

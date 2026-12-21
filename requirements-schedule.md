@@ -23,6 +23,7 @@
 | v1.3 | **界面返工（需求方反馈"不好用"）**：① 看板改成右侧**窄把手**拉出今日日程抽屉；② 日程页由"卡片列表 + 今日"重做为**周网格 + 今日**两栏，§4.4 的周网格编辑器至此才真正落地（此前退化成卡片列表）；③ 手动安排入口移入今日面板。§6.2 原「不做周视图」的决定由本轮需求方选择**取代** |
 | v1.4 | 修两个反馈缺陷：① 抽屉改为常驻 DOM + `is-open` 类切换，**补齐滑入滑出动画**（此前增删 DOM 没有过渡可跑），内容首次打开后才挂载；② 修复周几按钮**全部显示「周日」**（`RenderFragment` 闭包捕获循环变量）。并按反馈重做「加临时安排」：**入口改成弹窗**（不再先写时间再点按钮），给临时安排补上**标签/事项标题**，与周规则共用同一个「安排」弹窗（新增 `ScheduleEntries.Tags` 迁移） |
 | v1.5 | 临时安排补上**编辑 / 删除**（新增 `ScheduleEntries.TaskCreatedHere` 迁移以区分"自建的卡"与"从看板挑来的卡"）；顺带修掉「待选」条目标题显示成「（任务已删除）」的问题 |
+| v1.6 | 昨日未完成项新增**手动忽略**：只收起该条提醒，不修改关联任务、步骤或历史统计 |
 
 ---
 
@@ -228,6 +229,7 @@ ScheduleEntry ──N:1──> TodoItem               （硬约束 C1）
 | 动作 | 结果 |
 |---|---|
 | 排进今天 | 今日新建一条 `ScheduleEntry` 引用同一任务，并重选今日步骤 |
+| 忽略 | 仅把该日程项标记为已处理并从「昨日未完成」收起，关联任务、步骤与状态全部保持不变 |
 | 冻结 | 关联任务置 `Frozen`（沿用现有机制，记录 `FrozenReason` / `FrozeAt`，[ServerTodoService.cs:168](TaTaTask/Services/ServerTodoService.cs#L168)） |
 | 删除 | 硬删除关联任务（连带日程项，见 §3.8） |
 
@@ -497,7 +499,7 @@ ScheduleEntry ──N:1──> TodoItem               （硬约束 C1）
 | §7 归档页历史 | ✅ 已实施并验证 | [Archive.razor](TaTaTask/TaTaTask.Client/Pages/Archive.razor) 新增「日程历史」区：按天分组、状态徽章、步骤进度、日期范围与上方筛选共用；支持 `?rule=<id>` 规则筛选（看板折叠组的「查看全部」跳到 `archive?rule=N`） |
 | §6.2 未做的细节 | ✅ 已完成 | 「改今日步骤」（`PUT entries/{id}/steps`）与「手动加临时日程项」（`POST entries`）都已接 UI；另补了「换任务」——候选池现在同时服务待选挑任务与已排定换任务 |
 
-**已就绪的 API**（`/api/schedule`）：`rules`(GET/POST/PUT/DELETE)、`rules/{id}/skip-today`、`today`、`entries/{id}/candidates`、`entries/{id}/pick`、`entries/{id}/steps`(PUT)、`entries/{id}/steps/{stepId}/toggle`、`entries/{id}/complete`、`entries/{id}/carry-over`、`entries/{id}/freeze`、`entries/{id}/task`(DELETE)、`history`。
+**已就绪的 API**（`/api/schedule`）：`rules`(GET/POST/PUT/DELETE)、`rules/{id}/skip-today`、`today`、`entries/{id}/candidates`、`entries/{id}/pick`、`entries/{id}/steps`(PUT)、`entries/{id}/steps/{stepId}/toggle`、`entries/{id}/complete`、`entries/{id}/carry-over`、`entries/{id}/ignore`、`entries/{id}/freeze`、`entries/{id}/task`(DELETE)、`history`。
 
 **验证证据（35 项端到端断言全绿）**：生成模式自动建卡且标签/步骤正确、幂等不重复建卡、勾首个步骤推进「进行中」、全部步骤完成→条目完成+任务直接进「已完成」、候选池整标签精确匹配（「工作」不命中「工作A」）、只排部分子步骤时条目完成但任务不完成、无子步骤任务单项勾选完成、跳过今天撤销未动过的生成卡、历史按天聚合（跳过不计入分母）、昨日未完成出现并可顺延、顺延后不再重复提示且历史仍保留原记录。
 
