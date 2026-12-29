@@ -20,7 +20,7 @@ public sealed class TaTaTaskTools(
     // ---------------- 任务 ----------------
 
     [McpServerTool(Name = "list_tasks", Destructive = false, OpenWorld = false)]
-    [Description("分页查询当前用户的任务。支持按状态、标签、关键词、优先级、截止时间筛选与排序。返回 {items,page,pageSize,total,totalPages,hasNext}。")]
+    [Description("分页查询当前用户的任务。支持按状态、标签、关键词、优先级、截止时间筛选与排序，支持 excludeLinked 排除被未归档父任务关联的任务。返回 {items,page,pageSize,total,totalPages,hasNext}。")]
     public Task<CallToolResult> ListTasks(
         [Description("页码，从 1 开始")] int page = 1,
         [Description("每页条数，1-100，默认 20")] int pageSize = 20,
@@ -29,6 +29,7 @@ public sealed class TaTaTaskTools(
         [Description("标题/描述/标签的模糊搜索")] string? q = null,
         [Description("优先级 0-4")] int? priority = null,
         [Description("是否只看归档任务；默认 false")] bool? archived = false,
+        [Description("为 true 时排除被未归档父任务关联的子任务")] bool? excludeLinked = null,
         [Description("截止时间下限，ISO 8601，例如 2026-10-01T00:00:00+08:00")] DateTimeOffset? dueFrom = null,
         [Description("截止时间上限，ISO 8601")] DateTimeOffset? dueTo = null,
         [Description("排序：updated（默认）、created、due、priority、sortOrder；前缀 - 表示倒序")] string? sort = null,
@@ -42,6 +43,7 @@ public sealed class TaTaTaskTools(
             Q = q,
             Priority = priority,
             Archived = archived,
+            ExcludeLinked = excludeLinked,
             DueFrom = dueFrom,
             DueTo = dueTo,
             Sort = sort,
@@ -139,11 +141,27 @@ public sealed class TaTaTaskTools(
         => Wrap(async () => await tasks.UnarchiveAsync(id));
 
     [McpServerTool(Name = "add_task_step", Destructive = false)]
-    [Description("给任务新增一个子步骤。")]
+    [Description("给任务新增一个子步骤，可选 linkedTaskId 关联已有任务。")]
     public Task<CallToolResult> AddTaskStep(
         [Description("任务 Id")] int taskId,
-        [Description("子步骤标题")] string title)
-        => Wrap(async () => await tasks.AddStepAsync(taskId, title));
+        [Description("子步骤标题")] string title,
+        [Description("可选：要关联的目标任务 Id")] int? linkedTaskId = null)
+        => Wrap(async () => await tasks.AddStepAsync(taskId, title, linkedTaskId));
+
+    [McpServerTool(Name = "link_task_step", Destructive = false)]
+    [Description("将子步骤关联到独立任务（linkedTaskId 传 null 表示取消关联）。禁止自关联、循环关联或关联已归档任务。")]
+    public Task<CallToolResult> LinkTaskStep(
+        [Description("父任务 Id")] int taskId,
+        [Description("子步骤 Id")] int stepId,
+        [Description("要关联的任务 Id；传 null 取消关联")] int? linkedTaskId = null)
+        => Wrap(async () => await tasks.LinkStepAsync(taskId, stepId, linkedTaskId));
+
+    [McpServerTool(Name = "promote_task_step", Destructive = false)]
+    [Description("将普通子步骤一键转为独立任务并自动关联（继承标签、优先级与截止时间）。")]
+    public Task<CallToolResult> PromoteTaskStep(
+        [Description("父任务 Id")] int taskId,
+        [Description("子步骤 Id")] int stepId)
+        => Wrap(async () => await tasks.PromoteStepAsync(taskId, stepId));
 
     [McpServerTool(Name = "update_task_step", Destructive = false)]
     [Description("重命名子步骤。")]
@@ -161,14 +179,14 @@ public sealed class TaTaTaskTools(
         => Wrap(async () => await tasks.DeleteStepAsync(taskId, stepId));
 
     [McpServerTool(Name = "toggle_task_step", Destructive = false)]
-    [Description("切换子步骤完成状态。")]
+    [Description("切换子步骤完成状态（已关联任务的步骤不可手动切换，需变更关联任务状态）。")]
     public Task<CallToolResult> ToggleTaskStep(
         [Description("任务 Id")] int taskId,
         [Description("子步骤 Id")] int stepId)
         => Wrap(async () => await tasks.ToggleStepAsync(taskId, stepId));
 
     [McpServerTool(Name = "set_task_step_completion", Destructive = false, Idempotent = true)]
-    [Description("显式设置子步骤完成状态（幂等，适合重试）。")]
+    [Description("显式设置子步骤完成状态（幂等，适合重试；已关联任务的步骤不可手动修改）。")]
     public Task<CallToolResult> SetTaskStepCompletion(
         [Description("任务 Id")] int taskId,
         [Description("子步骤 Id")] int stepId,

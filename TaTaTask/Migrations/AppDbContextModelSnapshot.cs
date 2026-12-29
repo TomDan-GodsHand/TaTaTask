@@ -391,6 +391,9 @@ namespace TaTaTask.Migrations
                     b.Property<bool>("IsCompleted")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("LinkedTodoItemId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("SortOrder")
                         .HasColumnType("INTEGER");
 
@@ -406,6 +409,8 @@ namespace TaTaTask.Migrations
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("LinkedTodoItemId");
 
                     b.HasIndex("TodoItemId");
 
@@ -581,11 +586,18 @@ namespace TaTaTask.Migrations
 
             modelBuilder.Entity("TaTaTask.Models.Entities.TodoStep", b =>
                 {
+                    b.HasOne("TaTaTask.Models.Entities.TodoItem", "LinkedTodoItem")
+                        .WithMany("ReferencingSteps")
+                        .HasForeignKey("LinkedTodoItemId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("TaTaTask.Models.Entities.TodoItem", "TodoItem")
                         .WithMany("Steps")
                         .HasForeignKey("TodoItemId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("LinkedTodoItem");
 
                     b.Navigation("TodoItem");
                 });
@@ -609,6 +621,8 @@ namespace TaTaTask.Migrations
 
             modelBuilder.Entity("TaTaTask.Models.Entities.TodoItem", b =>
                 {
+                    b.Navigation("ReferencingSteps");
+
                     b.Navigation("Steps");
                 });
 

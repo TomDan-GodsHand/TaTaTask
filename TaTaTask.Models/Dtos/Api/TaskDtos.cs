@@ -28,10 +28,24 @@ public class TaskDto
     public int? SourceRuleId { get; set; }
     public string? SourceRuleTitle { get; set; }
     public List<TaskStepDto> Steps { get; set; } = new();
+    public List<TaskLinkRefDto> ReferencedBy { get; set; } = new();
 
     public int TotalSteps => Steps.Count;
     public int DoneSteps => Steps.Count(s => s.IsCompleted);
-    public int? CurrentStepId => Steps.Where(s => !s.IsCompleted).OrderBy(s => s.SortOrder).Select(s => (int?)s.Id).FirstOrDefault();
+    public int? CurrentStepId =>
+        Steps.Where(s => !s.IsCompleted && s.LinkedTaskId is null).OrderBy(s => s.SortOrder).Select(s => (int?)s.Id).FirstOrDefault()
+        ?? Steps.Where(s => !s.IsCompleted).OrderBy(s => s.SortOrder).Select(s => (int?)s.Id).FirstOrDefault();
+}
+
+/// <summary>反向引用：父任务通过哪个步骤关联到本任务。</summary>
+public class TaskLinkRefDto
+{
+    public int TaskId { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string Status { get; set; } = string.Empty;
+    public bool IsArchived { get; set; }
+    public int StepId { get; set; }
+    public string StepTitle { get; set; } = string.Empty;
 }
 
 /// <summary>任务的子步骤。</summary>
@@ -42,6 +56,13 @@ public class TaskStepDto
     public bool IsCompleted { get; set; }
     public DateTimeOffset? DueDate { get; set; }
     public int SortOrder { get; set; }
+
+    public int? LinkedTaskId { get; set; }
+    public string? LinkedTaskTitle { get; set; }
+    public string? LinkedTaskStatus { get; set; }
+    public int LinkedTaskDoneSteps { get; set; }
+    public int LinkedTaskTotalSteps { get; set; }
+    public bool LinkedTaskIsArchived { get; set; }
 }
 
 /// <summary>创建任务。</summary>
@@ -99,6 +120,13 @@ public class ChangeTaskStatusRequest
 public class TaskStepRequest
 {
     public string Title { get; set; } = string.Empty;
+    public int? LinkedTaskId { get; set; }
+}
+
+/// <summary>将子步骤关联到独立任务（传 null 表示取消关联）。</summary>
+public class LinkTaskStepRequest
+{
+    public int? LinkedTaskId { get; set; }
 }
 
 /// <summary>重排子步骤。</summary>

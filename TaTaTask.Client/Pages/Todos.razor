@@ -77,6 +77,7 @@
                 {
                     <TodoCard Task="task"
                               Expanded="_expanded.Contains(task.Id)"
+                              IsHighlighted="_highlightedTaskId == task.Id"
                               OnToggleExpand="@(t => ToggleExpand(t.Id))"
                               OnEdit="HandleEdit"
                               OnDelete="DeleteTask"
@@ -88,7 +89,9 @@
                               OnRestore="@(t => ChangeStatus(t, t.PreviousStatus ?? TodoStatus.NotStarted))"
                               OnToggleStep="@(args => ToggleStep(args.Item1, args.Item2))"
                               OnAddStep="@(args => AddStep(args.Item1, args.Item2))"
-                              OnDeleteStep="@(args => DeleteStep(args.Item1, args.Item2))" />
+                              OnDeleteStep="@(args => DeleteStep(args.Item1, args.Item2))"
+                              OnLinkStep="@(args => OpenLinkModal(args.Item1, args.Item2))"
+                              OnFocusTask="FocusTaskAsync" />
                 }
 
                 @* 已完成泳道：日程生成的卡按来源规则折叠成组 *@
@@ -188,6 +191,15 @@
                                 <MudText Typo="Typo.body2" Style="@($"flex:1;{(_mode == ModalMode.Edit ? "cursor:pointer;" : "")}")"
                                          @onclick="@(_mode == ModalMode.Edit ? () => BeginStepEdit(step) : () => { })">@step.Title</MudText>
                             }
+                            @if (_mode == ModalMode.Edit && step.LinkedTodoItemId.HasValue)
+                            {
+                                <button type="button" class="todo-link-chip"
+                                        title="点击管理关联任务"
+                                        @onclick="@(() => OpenLinkModalFromEdit(step))">
+                                    <MudIcon Icon="@Icons.Material.Filled.Link" Size="Size.Small" Style="font-size:0.8rem;" />
+                                    <span>@(step.LinkedTaskTitle ?? "已关联") · @LinkedStatusText(step.LinkedTaskStatus, step.LinkedTaskIsArchived)</span>
+                                </button>
+                            }
                             <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small"
                                            OnClick="@(() => RemoveExistingStep(step))" />
                         </div>
@@ -261,7 +273,100 @@
     </div>
 }
 
+@if (_linkTask is not null && _linkStep is not null)
+{
+    var currentLinkedId = _linkStep.LinkedTodoItemId;
+    var candidates = LinkCandidates().ToList();
+    <div style="position:fixed; inset:0; background-color:rgba(0,0,0,0.5); z-index:9996;"></div>
+    <div style="position:fixed; inset:0; z-index:9997; display:flex; align-items:center; justify-content:center; padding:16px;">
+        <MudPaper Class="pa-5" Elevation="8" Style="width:460px; max-width:100%; max-height:85vh; overflow-y:auto;">
+            <MudText Typo="Typo.h6" Class="mb-1">
+                <MudIcon Icon="@Icons.Material.Filled.Link" Size="Size.Small" Class="mr-1" />
+                @(currentLinkedId.HasValue ? "管理子步骤关联" : "关联任务 / 转为任务")
+            </MudText>
+            <MudText Typo="Typo.body2" Class="mb-3 mud-text-secondary">
+                步骤：<b>@_linkStep.Title</b>
+            </MudText>
+
+            @if (!string.IsNullOrWhiteSpace(_linkError))
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mb-2">@_linkError</MudAlert>
+            }
+
+            @if (currentLinkedId.HasValue)
+            {
+                <MudPaper Elevation="0" Class="pa-3 mb-3" Style="border:1px solid var(--mud-palette-lines-default); border-radius:6px;">
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">当前关联任务</MudText>
+                    <div class="d-flex align-center mt-1" style="gap:6px; flex-wrap:wrap;">
+                        <MudText Typo="Typo.body2" Style="font-weight:500; flex:1;">
+                            @(_linkStep.LinkedTaskTitle ?? $"任务 #{currentLinkedId}")
+                        </MudText>
+                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">
+                            @LinkedStatusText(_linkStep.LinkedTaskStatus, _linkStep.LinkedTaskIsArchived)
+                        </MudChip>
+                    </div>
+                    <div class="d-flex mt-2" style="gap:8px;">
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary"
+                                   StartIcon="@Icons.Material.Filled.MyLocation"
+                                   OnClick="@(() => JumpFromLinkModal(currentLinkedId.Value))">定位该任务</MudButton>
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning"
+                                   StartIcon="@Icons.Material.Filled.LinkOff"
+                                   OnClick="UnlinkStepAsync">取消关联</MudButton>
+                    </div>
+                </MudPaper>
+            }
+            else
+            {
+                <MudButton FullWidth="true" Variant="Variant.Filled" Color="Color.Primary" Class="mb-3"
+                           StartIcon="@Icons.Material.Filled.OpenInNew"
+                           OnClick="PromoteStepAsync">一键转为新任务并关联</MudButton>
+            }
+
+            <MudText Typo="Typo.subtitle2" Class="mb-1">
+                @(currentLinkedId.HasValue ? "更换关联到已有任务" : "或关联到看板已有任务")
+            </MudText>
+            <MudTextField @bind-Value="_linkSearch" Immediate="true" Placeholder="搜索任务标题或标签…"
+                          Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-2" />
+            <div style="max-height:240px; overflow-y:auto; display:flex; flex-direction:column; gap:6px;">
+                @if (candidates.Count == 0)
+                {
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary pa-2">没有可关联的未归档任务。</MudText>
+                }
+                else
+                {
+                    @foreach (var c in candidates)
+                    {
+                        <div class="d-flex align-center pa-2" style="border:1px solid var(--mud-palette-lines-default); border-radius:6px; gap:6px;">
+                            <div style="flex:1; min-width:0;">
+                                <MudText Typo="Typo.body2" Style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@c.Title</MudText>
+                                <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                                    @StatusName(c.Status)@(c.Steps.Count > 0 ? $" · {c.Steps.Count(s => s.IsCompleted)}/{c.Steps.Count}" : "")
+                                </MudText>
+                            </div>
+                            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary"
+                                       OnClick="@(() => LinkStepToAsync(c.Id))">关联</MudButton>
+                        </div>
+                    }
+                }
+            </div>
+
+            <div class="d-flex justify-end mt-4">
+                <MudButton OnClick="CloseLinkModal">关闭</MudButton>
+            </div>
+        </MudPaper>
+    </div>
+}
+
 <div class="app-bottom-bar">
+    @{
+        var hiddenLinkedCount = HiddenLinkedCount();
+    }
+    <MudTooltip Text="@(_hideLinkedTasks ? $"已隐藏 {hiddenLinkedCount} 个被关联任务（点击显示全部）" : "隐藏被关联任务")">
+        <MudIconButton Icon="@(_hideLinkedTasks ? Icons.Material.Filled.VisibilityOff : Icons.Material.Filled.Link)"
+                       Class="@($"app-filter-btn {(_hideLinkedTasks ? "is-active" : "")}")"
+                       Size="Size.Medium"
+                       OnClick="@(() => _hideLinkedTasks = !_hideLinkedTasks)" />
+    </MudTooltip>
     <MudPaper Elevation="0" Class="app-search rounded-pill px-3">
         <MudTextField @bind-Value="_search" Immediate="true" Placeholder="搜索标题或标签"
                       Variant="Variant.Text" Margin="Margin.Dense" Underline="false"
@@ -351,6 +456,15 @@
     private readonly HashSet<int> _dismissed = new();
     private bool _showAllDue;
     private readonly HashSet<int> _expanded = new();
+    private bool _hideLinkedTasks;
+    private int? _highlightedTaskId;
+    private int _highlightVersion;
+
+    // ── 关联/转任务弹窗 ──
+    private TodoItemDto? _linkTask;
+    private TodoStepDto? _linkStep;
+    private string _linkSearch = string.Empty;
+    private string? _linkError;
 
     private HubConnection? _hub;
 
@@ -443,11 +557,21 @@
         }
     }
 
-    private IEnumerable<TodoItemDto> Lane(TodoStatus status) => status switch
+    private bool IsLinkedChild(TodoItemDto task)
+        => task.ReferencedBy.Any(r => !r.IsArchived);
+
+    private int HiddenLinkedCount()
+        => _tasks.Count(IsLinkedChild);
+
+    private IEnumerable<TodoItemDto> Lane(TodoStatus status)
     {
-        TodoStatus.InProgress => _tasks.Where(t => t.Status == TodoStatus.InProgress || t.Status == TodoStatus.Converging),
-        _ => _tasks.Where(t => t.Status == status),
-    };
+        var items = status switch
+        {
+            TodoStatus.InProgress => _tasks.Where(t => t.Status == TodoStatus.InProgress || t.Status == TodoStatus.Converging),
+            _ => _tasks.Where(t => t.Status == status),
+        };
+        return _hideLinkedTasks ? items.Where(t => !IsLinkedChild(t)) : items;
+    }
 
     /// <summary>已完成泳道里，日程生成的卡由折叠组统一展示，不单独平铺。</summary>
     private IEnumerable<TodoItemDto> LaneCards(TodoStatus status)
@@ -457,14 +581,17 @@
 
     /// <summary>已完成泳道里按来源规则分组（只统计还在泳道内、未归档的卡）。</summary>
     private IEnumerable<(int RuleId, string Title, List<TodoItemDto> Tasks)> DoneGroups()
-        => _tasks
-            .Where(t => t.Status == TodoStatus.Done && t.SourceRuleId is not null)
+    {
+        var items = _tasks.Where(t => t.Status == TodoStatus.Done && t.SourceRuleId is not null);
+        if (_hideLinkedTasks) items = items.Where(t => !IsLinkedChild(t));
+        return items
             .GroupBy(t => t.SourceRuleId!.Value)
             .Select(g => (
                 RuleId: g.Key,
                 Title: g.First().SourceRuleTitle ?? "日程生成",
                 Tasks: g.ToList()))
             .OrderByDescending(g => g.Tasks.Max(t => t.DoneAt ?? t.UpdatedAt));
+    }
 
     private void ToggleGroup(int ruleId)
     {
@@ -847,18 +974,26 @@
 
     private async Task ToggleStep(TodoItemDto task, TodoStepDto step)
     {
-        var updated = await TodoService.ToggleStepAsync(task.Id, step.Id);
-        if (updated is null) return;
-        ReplaceTask(updated);
-        await NotifyOthersAsync();
-
-        if (updated.Steps.Count > 0 && updated.Steps.All(s => s.IsCompleted)
-            && updated.Status != TodoStatus.Done && updated.Status != TodoStatus.Frozen)
+        try
         {
-            OpenConfirm(updated, "子步骤完成", Icons.Material.Filled.CheckCircle,
-                "所有子步骤已完成，是否移入\u201c已完成\u201d？",
-                "移入已完成", Color.Success,
-                () => ChangeStatus(updated, TodoStatus.Done));
+            var updated = await TodoService.ToggleStepAsync(task.Id, step.Id);
+            if (updated is null) return;
+            ReplaceTask(updated);
+            _error = null;
+            await NotifyOthersAsync();
+
+            if (updated.Steps.Count > 0 && updated.Steps.All(s => s.IsCompleted)
+                && updated.Status != TodoStatus.Done && updated.Status != TodoStatus.Frozen)
+            {
+                OpenConfirm(updated, "子步骤完成", Icons.Material.Filled.CheckCircle,
+                    "所有子步骤已完成，是否移入\u201c已完成\u201d？",
+                    "移入已完成", Color.Success,
+                    () => ChangeStatus(updated, TodoStatus.Done));
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
         }
     }
 
@@ -866,6 +1001,142 @@
     {
         ReplaceTask(await TodoService.DeleteStepAsync(task.Id, step.Id));
         await NotifyOthersAsync();
+    }
+
+    private void OpenLinkModal(TodoItemDto task, TodoStepDto step)
+    {
+        _linkTask = task;
+        _linkStep = step;
+        _linkSearch = string.Empty;
+        _linkError = null;
+    }
+
+    private void OpenLinkModalFromEdit(TodoStepDto step)
+    {
+        if (_editingTask is null) return;
+        _modalVisible = false;
+        OpenLinkModal(_editingTask, step);
+    }
+
+    private void CloseLinkModal()
+    {
+        _linkTask = null;
+        _linkStep = null;
+        _linkSearch = string.Empty;
+        _linkError = null;
+    }
+
+    private IEnumerable<TodoItemDto> LinkCandidates()
+    {
+        if (_linkTask is null) return [];
+        var q = _linkSearch?.Trim();
+        return _tasks
+            .Where(t => t.Id != _linkTask.Id && t.Id != _linkStep?.LinkedTodoItemId && !t.IsArchived)
+            .Where(t => string.IsNullOrWhiteSpace(q)
+                || t.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (t.Tags != null && t.Tags.Contains(q, StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(t => t.Status)
+            .ThenBy(t => t.Title);
+    }
+
+    private async Task LinkStepToAsync(int targetTaskId)
+    {
+        if (_linkTask is null || _linkStep is null) return;
+        try
+        {
+            await TodoService.LinkStepAsync(_linkTask.Id, _linkStep.Id, targetTaskId);
+            _expanded.Add(_linkTask.Id);
+            CloseLinkModal();
+            _error = null;
+            await LoadAsync();
+            await NotifyOthersAsync();
+        }
+        catch (Exception ex)
+        {
+            _linkError = ex.Message;
+        }
+    }
+
+    private async Task UnlinkStepAsync()
+    {
+        if (_linkTask is null || _linkStep is null) return;
+        try
+        {
+            await TodoService.LinkStepAsync(_linkTask.Id, _linkStep.Id, null);
+            CloseLinkModal();
+            _error = null;
+            await LoadAsync();
+            await NotifyOthersAsync();
+        }
+        catch (Exception ex)
+        {
+            _linkError = ex.Message;
+        }
+    }
+
+    private async Task PromoteStepAsync()
+    {
+        if (_linkTask is null || _linkStep is null) return;
+        try
+        {
+            await TodoService.PromoteStepToTaskAsync(_linkTask.Id, _linkStep.Id);
+            _expanded.Add(_linkTask.Id);
+            CloseLinkModal();
+            _error = null;
+            await LoadAsync();
+            await NotifyOthersAsync();
+        }
+        catch (Exception ex)
+        {
+            _linkError = ex.Message;
+        }
+    }
+
+    private async Task JumpFromLinkModal(int targetTaskId)
+    {
+        CloseLinkModal();
+        await FocusTaskAsync(targetTaskId);
+    }
+
+    private async Task FocusTaskAsync(int taskId)
+    {
+        var target = _tasks.FirstOrDefault(t => t.Id == taskId);
+        if (target is null)
+        {
+            _error = "该关联任务已归档或不在当前看板筛选范围内，可在归档页查看";
+            return;
+        }
+
+        if (_hideLinkedTasks && IsLinkedChild(target))
+        {
+            _hideLinkedTasks = false;
+        }
+
+        _expanded.Add(taskId);
+        _highlightedTaskId = taskId;
+        var version = ++_highlightVersion;
+        StateHasChanged();
+        await Task.Yield();
+        await JS.InvokeVoidAsync("scrollToCard", taskId);
+
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(2200);
+            if (_highlightVersion == version)
+            {
+                await InvokeAsync(() =>
+                {
+                    _highlightedTaskId = null;
+                    StateHasChanged();
+                });
+            }
+        });
+    }
+
+    private static string LinkedStatusText(TodoStatus? status, bool isArchived)
+    {
+        if (isArchived) return "已归档";
+        return status.HasValue ? StatusName(status.Value) : "已关联";
     }
 
     private static TodoStatus? NextStatus(TodoStatus status) => status switch

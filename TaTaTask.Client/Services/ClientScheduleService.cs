@@ -64,7 +64,9 @@ public class ClientScheduleService : IScheduleService
     public async Task<TodayScheduleDto?> ToggleStepAsync(int entryId, int todoStepId)
     {
         var resp = await _http.PostAsync($"api/schedule/entries/{entryId}/steps/{todoStepId}/toggle", null);
-        return resp.IsSuccessStatusCode ? await resp.Content.ReadFromJsonAsync<TodayScheduleDto>() : null;
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        if (!resp.IsSuccessStatusCode) throw new InvalidOperationException(await ReadErrorAsync(resp, "操作失败"));
+        return await resp.Content.ReadFromJsonAsync<TodayScheduleDto>();
     }
 
     public async Task<TodayScheduleDto?> UpdateManualEntryAsync(int entryId, CreateManualEntryRequest request)

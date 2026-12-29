@@ -390,6 +390,11 @@ public sealed class ScheduleApiService
             Title = s.Title,
             IsCompleted = s.IsCompleted,
             SortOrder = s.SortOrder,
+            LinkedTaskId = s.LinkedTodoItemId,
+            LinkedTaskTitle = s.LinkedTaskTitle,
+            LinkedTaskStatus = s.LinkedTaskStatus.HasValue ? ApiEnums.StatusName(s.LinkedTaskStatus.Value) : null,
+            LinkedTaskDoneSteps = s.LinkedTaskDoneSteps,
+            LinkedTaskTotalSteps = s.LinkedTaskTotalSteps,
         }).ToList(),
         TaskSteps = entry.TaskSteps.Select(s => new TaskStepDto
         {
@@ -398,6 +403,12 @@ public sealed class ScheduleApiService
             IsCompleted = s.IsCompleted,
             DueDate = ApiTime.WallClockToOffset(s.DueDate, tz),
             SortOrder = s.SortOrder,
+            LinkedTaskId = s.LinkedTodoItemId,
+            LinkedTaskTitle = s.LinkedTaskTitle,
+            LinkedTaskStatus = s.LinkedTaskStatus.HasValue ? ApiEnums.StatusName(s.LinkedTaskStatus.Value) : null,
+            LinkedTaskDoneSteps = s.LinkedTaskDoneSteps,
+            LinkedTaskTotalSteps = s.LinkedTaskTotalSteps,
+            LinkedTaskIsArchived = s.LinkedTaskIsArchived,
         }).ToList(),
     };
 

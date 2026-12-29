@@ -143,11 +143,13 @@ Base URL：`https://<你的域名>/api/v1`。所有请求都需要 `Authorizatio
 | POST | `/tasks/{id}/archive` | 归档（仅已完成任务） |
 | POST | `/tasks/{id}/unfreeze` | 恢复冻结前的状态 |
 | POST | `/tasks/{id}/unarchive` | 取消归档 |
-| POST | `/tasks/{id}/steps` | 新增子步骤 |
+| POST | `/tasks/{id}/steps` | 新增子步骤（可选 `linkedTaskId` 关联已有任务） |
 | PATCH | `/tasks/{id}/steps/{stepId}` | 重命名子步骤 |
 | DELETE | `/tasks/{id}/steps/{stepId}` | 删除子步骤 |
-| POST | `/tasks/{id}/steps/{stepId}/toggle` | 切换子步骤完成状态 |
-| PUT | `/tasks/{id}/steps/{stepId}/completion` | 显式设置完成状态（幂等） |
+| PUT | `/tasks/{id}/steps/{stepId}/link` | 关联或取消关联独立任务（`linkedTaskId` 为 `null` 取消关联） |
+| POST | `/tasks/{id}/steps/{stepId}/promote` | 将普通子步骤一键转为独立任务并自动关联 |
+| POST | `/tasks/{id}/steps/{stepId}/toggle` | 切换子步骤完成状态（关联步骤不可手动切换） |
+| PUT | `/tasks/{id}/steps/{stepId}/completion` | 显式设置完成状态（幂等；关联步骤返回 409） |
 | PUT | `/tasks/{id}/steps/order` | 重排子步骤 |
 
 `GET /tasks` 查询参数：
@@ -159,6 +161,7 @@ Base URL：`https://<你的域名>/api/v1`。所有请求都需要 `Authorizatio
 | `q` | 标题、描述、标签模糊搜索 |
 | `priority` | 0–4 |
 | `archived` | `true` / `false`，默认 `false`；传空值表示全部 |
+| `excludeLinked` | 为 `true` 时排除已被未归档父任务关联的子任务 |
 | `dueFrom` / `dueTo` | 截止时间范围（ISO 8601） |
 | `sort` | `-updated`（默认）、`created`、`due`、`priority`、`sortOrder`；前缀 `-` 表示倒序 |
 
@@ -332,8 +335,9 @@ npx -y mcp-remote https://tasks.example.com/mcp --header "Authorization: Bearer 
 | `unfreeze_task` | 恢复冻结前状态 |
 | `reorder_task_steps` | 重排子步骤 |
 | `archive_task` / `unarchive_task` | 归档 / 取消归档 |
-| `add_task_step` / `update_task_step` / `delete_task_step` | 子步骤增删改 |
-| `toggle_task_step` / `set_task_step_completion` | 勾选 / 显式设置完成 |
+| `add_task_step` / `update_task_step` / `delete_task_step` | 子步骤增删改（`add_task_step` 支持可选 `linkedTaskId`） |
+| `link_task_step` / `promote_task_step` | 关联或解绑独立任务 / 将普通子步骤一键转为独立任务 |
+| `toggle_task_step` / `set_task_step_completion` | 勾选 / 显式设置完成（关联步骤不可手动修改） |
 | `list_tags` | 标签及计数 |
 | `get_stats` | 看板与日程统计 |
 | `get_me` | 当前用户、时区、令牌权限 |
@@ -349,7 +353,7 @@ npx -y mcp-remote https://tasks.example.com/mcp --header "Authorization: Bearer 
 | `skip_rule_today` | 跳过今天 |
 | `carry_over_entry` / `ignore_unfinished_entry` / `freeze_entry_task` | 昨日未完成处置 |
 
-共 39 个工具。业务、参数、权限错误同时设置 `isError: true`，并返回 `structuredContent: {error,status,message}`；成功也返回结构化 JSON。所有外部写命令在同一个事务中执行，提交后通知同账号网页；通知失败不撤销已提交结果。
+共 41 个工具。业务、参数、权限错误同时设置 `isError: true`，并返回 `structuredContent: {error,status,message}`；成功也返回结构化 JSON。所有外部写命令在同一个事务中执行，提交后通知同账号网页；通知失败不撤销已提交结果。
 
 工具结果中的时间同样是带偏移的 ISO 8601；数值枚举用可读字符串（如 `notStarted`、`inProgress`）。
 

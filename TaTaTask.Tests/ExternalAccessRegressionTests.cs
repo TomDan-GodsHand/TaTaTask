@@ -495,8 +495,8 @@ public sealed partial class ExternalApiTests
         var task = await Create(client, "mcp gate", "unfinished");
         await using var mcp = await Mcp(fixture.Writer);
         var tools = await mcp.ListToolsAsync();
-        Assert.Equal(39, tools.Count);
-        foreach (var name in new[] { "update_manual_entry", "delete_manual_entry", "delete_entry_task", "ignore_unfinished_entry", "unfreeze_task", "reorder_task_steps", "get_stats", "list_tags" })
+        Assert.Equal(41, tools.Count);
+        foreach (var name in new[] { "update_manual_entry", "delete_manual_entry", "delete_entry_task", "ignore_unfinished_entry", "unfreeze_task", "reorder_task_steps", "link_task_step", "promote_task_step", "get_stats", "list_tags" })
             Assert.Contains(tools, t => t.Name == name);
         var blocked = await mcp.CallToolAsync("set_task_status", new Dictionary<string, object?> { ["id"] = task.Id, ["status"] = "done" });
         Assert.True(blocked.IsError);

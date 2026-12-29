@@ -72,8 +72,47 @@ public class TodoController : ControllerBase
     [HttpPost("{id:int}/steps/{stepId:int}/toggle")]
     public async Task<ActionResult<TodoItemDto>> ToggleStep(int id, int stepId)
     {
-        var updated = await _service.ToggleStepAsync(id, stepId);
-        return updated is null ? NotFound() : updated;
+        try
+        {
+            var updated = await _service.ToggleStepAsync(id, stepId);
+            return updated is null ? NotFound() : updated;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(ex.Message);
+        }
+    }
+
+    [HttpPut("{id:int}/steps/{stepId:int}/link")]
+    public async Task<ActionResult<TodoItemDto>> LinkStep(int id, int stepId, LinkStepRequest request)
+    {
+        try
+        {
+            var updated = await _service.LinkStepAsync(id, stepId, request.LinkedTodoItemId);
+            return updated is null ? NotFound() : updated;
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(ex.Message);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(ex.Message);
+        }
+    }
+
+    [HttpPost("{id:int}/steps/{stepId:int}/promote")]
+    public async Task<ActionResult<TodoItemDto>> PromoteStep(int id, int stepId)
+    {
+        try
+        {
+            var updated = await _service.PromoteStepToTaskAsync(id, stepId);
+            return updated is null ? NotFound() : updated;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(ex.Message);
+        }
     }
 
     [HttpDelete("{id:int}/steps/{stepId:int}")]

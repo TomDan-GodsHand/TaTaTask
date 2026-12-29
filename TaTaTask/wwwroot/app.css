@@ -971,3 +971,84 @@ html[data-app-booted="1"] .app-splash {
         opacity: 0.85;
     }
 }
+
+/* ==================== 子步骤关联任务 ==================== */
+
+.todo-card-highlighted {
+    outline: 2px solid var(--mud-palette-primary);
+    box-shadow: 0 0 0 4px rgba(27, 110, 194, 0.22) !important;
+    transition: box-shadow 0.25s ease, outline-color 0.25s ease;
+}
+
+.todo-link-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--mud-palette-lines-default);
+    background: var(--mud-palette-background-gray);
+    color: var(--mud-palette-text-secondary);
+    font-size: 0.72rem;
+    line-height: 1.4;
+    cursor: pointer;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.todo-link-badge:hover {
+    border-color: var(--mud-palette-primary);
+    color: var(--mud-palette-primary);
+}
+
+.todo-link-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 6px;
+    border-radius: 999px;
+    border: 1px solid var(--mud-palette-lines-default);
+    background: transparent;
+    font-size: 0.7rem;
+    line-height: 1.5;
+    white-space: nowrap;
+    cursor: pointer;
+    color: var(--mud-palette-text-secondary);
+}
+
+.todo-link-chip.is-done {
+    color: var(--mud-palette-success);
+    border-color: var(--mud-palette-success);
+}
+
+.todo-link-chip.is-progress {
+    color: var(--mud-palette-primary);
+    border-color: var(--mud-palette-primary);
+}
+
+.todo-link-chip.is-frozen {
+    color: var(--mud-palette-info);
+    border-color: var(--mud-palette-info);
+}
+
+.todo-step-action-btn {
+    padding: 2px !important;
+}
+
+.app-filter-btn {
+    width: 40px !important;
+    height: 40px !important;
+    min-width: 40px !important;
+    border-radius: 50% !important;
+    background-color: var(--mud-palette-surface) !important;
+    border: 1px solid var(--mud-palette-lines-default) !important;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12) !important;
+}
+
+.app-filter-btn.is-active {
+    border-color: var(--mud-palette-primary) !important;
+    background-color: var(--mud-palette-primary) !important;
+    color: #fff !important;
+}

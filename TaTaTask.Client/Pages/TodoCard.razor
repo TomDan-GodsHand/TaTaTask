@@ -2,7 +2,9 @@
 @using TaTaTask.Models.Dtos
 @using TaTaTask.Models.Enums
 
-<MudCard Class="my-2" Elevation="@(IsFrozen ? 1 : 2)">
+<MudCard id="@($"todo-card-{Task.Id}")"
+         Class="@($"my-2 {(IsHighlighted ? "todo-card-highlighted" : "")}")"
+         Elevation="@(IsFrozen ? 1 : 2)">
     <div @onclick="ToggleExpand" style="cursor:pointer;">
         <MudCardContent Class="pa-3">
             @* Row 1: Title area *@
@@ -24,6 +26,22 @@
                     </MudText>
                 }
             </div>
+
+            @* Row 1b: 反向「被关联」徽标 *@
+            @if (ActiveReferences.Count > 0)
+            {
+                var firstRef = ActiveReferences[0];
+                var refTooltip = string.Join("、", ActiveReferences.Select(r => r.Title).Distinct());
+                <div class="d-flex align-center mt-1" @onclick:stopPropagation>
+                    <MudTooltip Text="@($"被关联任务：{refTooltip}（点击定位）")">
+                        <button type="button" class="todo-link-badge"
+                                @onclick="@(() => OnFocusTask.InvokeAsync(firstRef.TodoItemId))">
+                            <MudIcon Icon="@Icons.Material.Filled.Link" Size="Size.Small" Style="font-size:0.85rem;" />
+                            <span>@(ActiveReferences.Count == 1 ? $"关联于 {firstRef.Title}" : $"被 {ActiveReferences.Count} 个任务关联")</span>
+                        </button>
+                    </MudTooltip>
+                </div>
+            }
 
             @* Row 2: Due date + Tags (collapsed) *@
             @if (!Expanded && HasTimeOrTagsOrDone)
@@ -138,10 +156,22 @@
                 <MudDivider Class="my-2" />
                 @foreach (var step in Task.Steps)
                 {
-                    <div class="d-flex align-center" @onclick:stopPropagation>
-                        <MudCheckBox T="bool" Value="step.IsCompleted" Dense="true" Size="Size.Small"
-                                     ValueChanged="@(_ => OnToggleStep.InvokeAsync((Task, step)))" />
-                        <MudText Typo="Typo.body2" Style="@(step.IsCompleted ? "text-decoration:line-through;opacity:.6" : "")">
+                    var isLinked = step.LinkedTodoItemId.HasValue;
+                    <div class="d-flex align-center" style="gap:2px;" @onclick:stopPropagation>
+                        @if (isLinked)
+                        {
+                            <MudTooltip Text="由关联任务状态自动同步">
+                                <span>
+                                    <MudCheckBox T="bool" Value="step.IsCompleted" Dense="true" Size="Size.Small" Disabled="true" />
+                                </span>
+                            </MudTooltip>
+                        }
+                        else
+                        {
+                            <MudCheckBox T="bool" Value="step.IsCompleted" Dense="true" Size="Size.Small"
+                                         ValueChanged="@(_ => OnToggleStep.InvokeAsync((Task, step)))" />
+                        }
+                        <MudText Typo="Typo.body2" Style="@($"min-width:0;{(step.IsCompleted ? "text-decoration:line-through;opacity:.6" : "")}")">
                             @step.Title
                         </MudText>
                         @if (step.DueDate is not null)
@@ -149,8 +179,23 @@
                             <MudText Typo="Typo.caption" Class="ml-1 mud-text-secondary">@step.DueDate.Value.ToString("MM/dd")</MudText>
                         }
                         <MudSpacer />
+                        @if (isLinked)
+                        {
+                            <MudTooltip Text="@($"定位关联任务：{step.LinkedTaskTitle ?? "任务"}")">
+                                <button type="button" class="todo-link-chip @LinkedChipClass(step.LinkedTaskStatus)"
+                                        @onclick="@(() => OnFocusTask.InvokeAsync(step.LinkedTodoItemId!.Value))">
+                                    <span>@LinkedStatusLabel(step)</span>
+                                </button>
+                            </MudTooltip>
+                        }
+                        <MudTooltip Text="@(isLinked ? "管理关联任务" : "关联任务或转为独立任务")">
+                            <MudIconButton Icon="@(isLinked ? Icons.Material.Filled.Link : Icons.Material.Filled.AddLink)"
+                                           Size="Size.Small" Class="todo-step-action-btn"
+                                           Color="@(isLinked ? Color.Primary : Color.Default)"
+                                           OnClick="@(() => OnLinkStep.InvokeAsync((Task, step)))" />
+                        </MudTooltip>
                         <span @onclick:stopPropagation>
-                            <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small"
+                            <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" Class="todo-step-action-btn"
                                            OnClick="@(() => OnDeleteStep.InvokeAsync((Task, step)))" />
                         </span>
                     </div>
@@ -217,6 +262,7 @@
 @code {
     [Parameter] public TodoItemDto Task { get; set; } = default!;
     [Parameter] public bool Expanded { get; set; }
+    [Parameter] public bool IsHighlighted { get; set; }
     [Parameter] public EventCallback<TodoItemDto> OnToggleExpand { get; set; }
     [Parameter] public EventCallback<TodoItemDto> OnEdit { get; set; }
     [Parameter] public EventCallback<TodoItemDto> OnDelete { get; set; }
@@ -229,10 +275,15 @@
     [Parameter] public EventCallback<(TodoItemDto, TodoStepDto)> OnToggleStep { get; set; }
     [Parameter] public EventCallback<(TodoItemDto, string)> OnAddStep { get; set; }
     [Parameter] public EventCallback<(TodoItemDto, TodoStepDto)> OnDeleteStep { get; set; }
+    [Parameter] public EventCallback<(TodoItemDto, TodoStepDto)> OnLinkStep { get; set; }
+    [Parameter] public EventCallback<int> OnFocusTask { get; set; }
 
     private string _newStepInput = string.Empty;
 
     private bool IsFrozen => Task.Status == TodoStatus.Frozen;
+
+    private List<TodoLinkRefDto> ActiveReferences =>
+        Task.ReferencedBy.Where(r => !r.IsArchived).ToList();
 
     private string PriorityLabel => Task.Priority switch
     {
@@ -279,5 +330,30 @@
             0 => "不到1天",
             _ => $"{days}天",
         };
+    }
+
+    private static string LinkedChipClass(TodoStatus? status) => status switch
+    {
+        TodoStatus.Done => "is-done",
+        TodoStatus.InProgress or TodoStatus.Converging => "is-progress",
+        TodoStatus.Frozen => "is-frozen",
+        _ => string.Empty,
+    };
+
+    private static string LinkedStatusLabel(TodoStepDto step)
+    {
+        var label = step.LinkedTaskStatus switch
+        {
+            TodoStatus.Done => "已完成",
+            TodoStatus.InProgress => "进行中",
+            TodoStatus.Converging => "收敛中",
+            TodoStatus.Frozen => "已冻结",
+            TodoStatus.NotStarted => "未开始",
+            _ => "已关联",
+        };
+        if (step.LinkedTaskIsArchived) return "已归档";
+        return step.LinkedTaskTotalSteps > 0
+            ? $"{label} {step.LinkedTaskDoneSteps}/{step.LinkedTaskTotalSteps}"
+            : label;
     }
 }

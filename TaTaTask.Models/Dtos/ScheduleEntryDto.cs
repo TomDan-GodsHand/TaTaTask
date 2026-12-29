@@ -42,9 +42,10 @@ public class ScheduleEntryDto
     public int TotalSteps => Steps.Count;
     public int DoneSteps => Steps.Count(s => s.IsCompleted);
 
-    /// <summary>侧边栏一次只显示一个：下一个待做步骤。</summary>
+    /// <summary>侧边栏一次只显示一个：优先下一个未完成且未关联任务的步骤，否则返回第一个未完成步骤。</summary>
     public ScheduleEntryStepDto? CurrentStep =>
-        Steps.Where(s => !s.IsCompleted).OrderBy(s => s.SortOrder).FirstOrDefault();
+        Steps.Where(s => !s.IsCompleted && s.LinkedTodoItemId is null).OrderBy(s => s.SortOrder).FirstOrDefault()
+        ?? Steps.Where(s => !s.IsCompleted).OrderBy(s => s.SortOrder).FirstOrDefault();
 }
 
 public class ScheduleEntryStepDto
@@ -54,6 +55,12 @@ public class ScheduleEntryStepDto
     public string Title { get; set; } = string.Empty;
     public bool IsCompleted { get; set; }
     public int SortOrder { get; set; }
+
+    public int? LinkedTodoItemId { get; set; }
+    public string? LinkedTaskTitle { get; set; }
+    public TodoStatus? LinkedTaskStatus { get; set; }
+    public int LinkedTaskDoneSteps { get; set; }
+    public int LinkedTaskTotalSteps { get; set; }
 }
 
 /// <summary>今日日程整体（侧边抽屉与日程页共用）。</summary>

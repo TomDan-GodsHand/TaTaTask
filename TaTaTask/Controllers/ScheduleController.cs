@@ -103,8 +103,15 @@ public class ScheduleController : ControllerBase
     [HttpPost("entries/{id:int}/steps/{stepId:int}/toggle")]
     public async Task<ActionResult<TodayScheduleDto>> ToggleStep(int id, int stepId)
     {
-        var dto = await _service.ToggleStepAsync(id, stepId);
-        return dto is null ? NotFound() : dto;
+        try
+        {
+            var dto = await _service.ToggleStepAsync(id, stepId);
+            return dto is null ? NotFound() : dto;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(ex.Message);
+        }
     }
 
     [HttpPost("entries/{id:int}/complete")]

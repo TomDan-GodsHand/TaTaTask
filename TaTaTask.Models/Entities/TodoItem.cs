@@ -30,4 +30,5 @@ public class TodoItem
     public User? User { get; set; }
     public ScheduleRule? SourceRule { get; set; }
     public ICollection<TodoStep> Steps { get; set; } = new List<TodoStep>();
+    public ICollection<TodoStep> ReferencingSteps { get; set; } = new List<TodoStep>();
 }

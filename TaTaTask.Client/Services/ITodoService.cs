@@ -19,4 +19,6 @@ public interface ITodoService
     Task<UserSettingsDto> GetUserSettingsAsync();
     Task<TodoItemDto?> UpdateStepAsync(int todoId, int stepId, string title);
     Task ReorderStepsAsync(int todoId, List<int> stepIds);
+    Task<TodoItemDto?> LinkStepAsync(int todoId, int stepId, int? linkedTodoItemId);
+    Task<TodoItemDto?> PromoteStepToTaskAsync(int todoId, int stepId);
 }

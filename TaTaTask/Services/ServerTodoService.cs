@@ -57,7 +57,8 @@ public partial class ServerTodoService : ITodoService
             .ThenBy(t => t.SortOrder);
 
         var tz = await GetTzAsync();
-        return withDue.Concat(without).Select(t => ToDto(t, tz)).ToList();
+        var ordered = withDue.Concat(without).ToList();
+        return await MapManyAsync(ordered, tz);
     }
 
     public async Task<TodoItemDto> CreateAsync(CreateTodoRequest request)
@@ -104,7 +105,7 @@ public partial class ServerTodoService : ITodoService
         }
 
         await _db.SaveChangesAsync();
-        return ToDto(item, tz);
+        return await MapOneAsync(item, tz);
     }
 
     public async Task<TodoItemDto?> UpdateAsync(int id, UpdateTodoRequest request)
@@ -161,7 +162,7 @@ public partial class ServerTodoService : ITodoService
         {
             await SyncTodayScheduleEntriesAsync(item.Id, item.UpdatedAt);
         }
-        return ToDto(item, tz);
+        return await MapOneAsync(item, tz);
     }
 
     public async Task<bool> DeleteAsync(int id)
@@ -170,6 +171,7 @@ public partial class ServerTodoService : ITodoService
         if (item is null) return false;
 
         await DetachFromScheduleAsync(item);
+        await TaskLinkService.DetachLinkedStepsAsync(_db, Uid, item.Id, DateTime.UtcNow);
 
         _db.TodoItems.Remove(item);
         await _db.SaveChangesAsync();
@@ -249,17 +251,20 @@ public partial class ServerTodoService : ITodoService
 
         if (resetSteps)
         {
-            foreach (var step in item.Steps)
+            foreach (var step in item.Steps.Where(s => s.LinkedTodoItemId is null))
             {
                 step.IsCompleted = false;
             }
         }
 
+        var now = DateTime.UtcNow;
         item.Status = status;
-        item.UpdatedAt = DateTime.UtcNow;
+        item.UpdatedAt = now;
         await _db.SaveChangesAsync();
-        await SyncTodayScheduleEntriesAsync(item.Id, item.UpdatedAt);
-        return ToDto(item, await GetTzAsync());
+        var tz = await GetTzAsync();
+        await SyncTodayScheduleEntriesAsync(item.Id, now);
+        await TaskLinkService.SyncAfterStatusChangeAsync(_db, Uid, item.Id, now, tz);
+        return await MapOneAsync(item, tz);
     }
 
     public async Task<TodoItemDto?> AddStepAsync(int todoId, string title)
@@ -286,7 +291,7 @@ public partial class ServerTodoService : ITodoService
         });
         task.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync();
-        return ToDto(task, await GetTzAsync());
+        return await MapOneAsync(task, await GetTzAsync());
     }
 
     public async Task<TodoItemDto?> ToggleStepAsync(int todoId, int stepId)
@@ -299,6 +304,11 @@ public partial class ServerTodoService : ITodoService
             return null;
         }
 
+        if (step.LinkedTodoItemId.HasValue)
+        {
+            throw new InvalidOperationException("该子步骤已关联任务，需通过完成关联任务来推进");
+        }
+
         step.IsCompleted = !step.IsCompleted;
 
         if (task.Status == TodoStatus.NotStarted && task.Steps.Any(s => s.IsCompleted))
@@ -309,7 +319,7 @@ public partial class ServerTodoService : ITodoService
         task.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync();
         await SyncTodayScheduleEntriesAsync(task.Id, task.UpdatedAt);
-        return ToDto(task, await GetTzAsync());
+        return await MapOneAsync(task, await GetTzAsync());
     }
 
     public async Task<TodoItemDto?> DeleteStepAsync(int todoId, int stepId)
@@ -327,7 +337,126 @@ public partial class ServerTodoService : ITodoService
         task.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync();
         await SyncTodayScheduleEntriesAsync(task.Id, task.UpdatedAt);
-        return ToDto(task, await GetTzAsync());
+        return await MapOneAsync(task, await GetTzAsync());
+    }
+
+    public async Task<TodoItemDto?> LinkStepAsync(int todoId, int stepId, int? linkedTodoItemId)
+    {
+        var task = await _db.TodoItems.Include(t => t.Steps)
+            .FirstOrDefaultAsync(t => t.Id == todoId && t.UserId == Uid);
+        var step = task?.Steps.FirstOrDefault(s => s.Id == stepId);
+        if (task is null || step is null)
+        {
+            return null;
+        }
+
+        var tz = await GetTzAsync();
+        var now = DateTime.UtcNow;
+
+        if (linkedTodoItemId is null)
+        {
+            step.LinkedTodoItemId = null;
+            step.LinkedTodoItem = null;
+            task.UpdatedAt = now;
+            await _db.SaveChangesAsync();
+            return await MapOneAsync(task, tz);
+        }
+
+        var targetId = linkedTodoItemId.Value;
+        if (targetId == todoId)
+        {
+            throw new InvalidOperationException("不能关联任务自身");
+        }
+
+        var target = await _db.TodoItems
+            .FirstOrDefaultAsync(t => t.Id == targetId && t.UserId == Uid);
+        if (target is null)
+        {
+            throw new KeyNotFoundException("要关联的任务不存在");
+        }
+
+        if (target.IsArchived)
+        {
+            throw new InvalidOperationException("不能关联已归档的任务");
+        }
+
+        if (await TaskLinkService.WouldCreateCycleAsync(_db, Uid, todoId, targetId))
+        {
+            throw new InvalidOperationException("不能形成循环关联");
+        }
+
+        step.LinkedTodoItemId = target.Id;
+        var targetDone = target.Status == TodoStatus.Done;
+        step.IsCompleted = targetDone;
+
+        var statusDemoted = false;
+        if (!task.IsArchived)
+        {
+            if (targetDone && task.Status == TodoStatus.NotStarted)
+            {
+                task.Status = TodoStatus.InProgress;
+            }
+            else if (!targetDone && task.Status == TodoStatus.Done)
+            {
+                task.Status = TodoStatus.InProgress;
+                task.DoneAt = null;
+                statusDemoted = true;
+            }
+        }
+
+        task.UpdatedAt = now;
+        await _db.SaveChangesAsync();
+        await SyncTodayScheduleEntriesAsync(task.Id, now);
+        if (statusDemoted)
+        {
+            await TaskLinkService.SyncAfterStatusChangeAsync(_db, Uid, task.Id, now, tz);
+        }
+        return await MapOneAsync(task, tz);
+    }
+
+    public async Task<TodoItemDto?> PromoteStepToTaskAsync(int todoId, int stepId)
+    {
+        var task = await _db.TodoItems.Include(t => t.Steps)
+            .FirstOrDefaultAsync(t => t.Id == todoId && t.UserId == Uid);
+        var step = task?.Steps.FirstOrDefault(s => s.Id == stepId);
+        if (task is null || step is null)
+        {
+            return null;
+        }
+
+        if (step.LinkedTodoItemId.HasValue)
+        {
+            throw new InvalidOperationException("该步骤已关联任务");
+        }
+
+        var now = DateTime.UtcNow;
+        var newStatus = step.IsCompleted ? TodoStatus.Done : TodoStatus.NotStarted;
+        var maxSort = await _db.TodoItems
+            .Where(t => t.UserId == Uid && t.Status == newStatus)
+            .Select(t => (int?)t.SortOrder)
+            .MaxAsync() ?? 0;
+
+        var newTask = new TodoItem
+        {
+            UserId = Uid,
+            Title = step.Title.Trim(),
+            Priority = task.Priority,
+            Tags = task.Tags,
+            DueDate = step.DueDate ?? task.DueDate,
+            DueWarningHours = task.DueWarningHours,
+            Status = newStatus,
+            DoneAt = newStatus == TodoStatus.Done ? now : null,
+            SortOrder = maxSort + 1,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+
+        _db.TodoItems.Add(newTask);
+        step.LinkedTodoItem = newTask;
+        task.UpdatedAt = now;
+        await _db.SaveChangesAsync();
+
+        return await MapOneAsync(task, await GetTzAsync());
     }
 
     private async Task SyncTodayScheduleEntriesAsync(int todoItemId, DateTime now)
@@ -362,7 +491,7 @@ public partial class ServerTodoService : ITodoService
         step.Title = title.Trim();
         task.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync();
-        return ToDto(task, await GetTzAsync());
+        return await MapOneAsync(task, await GetTzAsync());
     }
 
     public async Task ReorderStepsAsync(int todoId, List<int> stepIds)
@@ -399,7 +528,7 @@ public partial class ServerTodoService : ITodoService
             await _db.SaveChangesAsync();
         }
 
-        return ToDto(item, await GetTzAsync());
+        return await MapOneAsync(item, await GetTzAsync());
     }
 
     public async Task<List<TodoItemDto>> GetArchivedAsync(string? tag, DateTime? from, DateTime? to, string? q)
@@ -434,7 +563,7 @@ public partial class ServerTodoService : ITodoService
         }
 
         var items = await query.OrderByDescending(t => t.ArchivedAt).ToListAsync();
-        return items.Select(t => ToDto(t, tz)).ToList();
+        return await MapManyAsync(items, tz);
     }
 
     public async Task<UserSettingsDto> GetUserSettingsAsync()
@@ -624,8 +753,20 @@ public partial class ServerTodoService : ITodoService
         return parts.Length == 0 ? null : string.Join(",", parts);
     }
 
+    private async Task<List<TodoItemDto>> MapManyAsync(IReadOnlyCollection<TodoItem> items, TimeZoneInfo tz)
+    {
+        var linkCtx = await TaskLinkService.LoadContextAsync(_db, Uid, items);
+        return items.Select(t => ToDto(t, tz, linkCtx)).ToList();
+    }
+
+    private async Task<TodoItemDto> MapOneAsync(TodoItem item, TimeZoneInfo tz)
+    {
+        var linkCtx = await TaskLinkService.LoadContextAsync(_db, Uid, [item]);
+        return ToDto(item, tz, linkCtx);
+    }
+
     /// <summary>库中 UTC → 用户时区墙钟时间（API 边界的唯一转换点）。</summary>
-    private static TodoItemDto ToDto(TodoItem t, TimeZoneInfo tz) => new()
+    private static TodoItemDto ToDto(TodoItem t, TimeZoneInfo tz, TaskLinkContext linkCtx) => new()
     {
         Id = t.Id,
         Title = t.Title,
@@ -646,13 +787,28 @@ public partial class ServerTodoService : ITodoService
         FrozeAt = UserTime.ToUser(t.FrozeAt, tz),
         SourceRuleId = t.SourceRuleId,
         SourceRuleTitle = t.SourceRule != null ? t.SourceRule.Title : null,
-        Steps = t.Steps.OrderBy(s => s.SortOrder).Select(s => new TodoStepDto
+        ReferencedBy = linkCtx.ReferencedBy.TryGetValue(t.Id, out var refs) ? refs : new(),
+        Steps = t.Steps.OrderBy(s => s.SortOrder).Select(s =>
         {
-            Id = s.Id,
-            Title = s.Title,
-            IsCompleted = s.IsCompleted,
-            DueDate = UserTime.ToUser(s.DueDate, tz),
-            SortOrder = s.SortOrder,
+            LinkedTaskSummary? linked = null;
+            if (s.LinkedTodoItemId is { } lid)
+            {
+                linkCtx.LinkedTasks.TryGetValue(lid, out linked);
+            }
+            return new TodoStepDto
+            {
+                Id = s.Id,
+                Title = s.Title,
+                IsCompleted = s.IsCompleted,
+                DueDate = UserTime.ToUser(s.DueDate, tz),
+                SortOrder = s.SortOrder,
+                LinkedTodoItemId = s.LinkedTodoItemId,
+                LinkedTaskTitle = linked?.Title,
+                LinkedTaskStatus = linked?.Status,
+                LinkedTaskDoneSteps = linked?.DoneSteps ?? 0,
+                LinkedTaskTotalSteps = linked?.TotalSteps ?? 0,
+                LinkedTaskIsArchived = linked?.IsArchived ?? false,
+            };
         }).ToList(),
     };
 }

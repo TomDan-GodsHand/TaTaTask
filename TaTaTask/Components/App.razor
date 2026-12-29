@@ -133,6 +133,12 @@
             var lane = board.querySelectorAll('.kanban-lane')[index];
             if (lane) lane.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
         };
+        window.scrollToCard = function (id) {
+            var el = document.getElementById('todo-card-' + id);
+            if (!el) return false;
+            el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+            return true;
+        };
         (function () {
             function updateLaneDots() {
                 var board = document.querySelector('.kanban-board');

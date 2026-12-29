@@ -179,6 +179,7 @@ public class ServerScheduleService : IScheduleService
                     {
                         if (pastTask.SourceRuleId == past.RuleId)
                         {
+                            await TaskLinkService.DetachLinkedStepsAsync(_db, Uid, pastTask.Id, now);
                             past.TitleSnapshot = pastTask.Title;
                             past.IsTaskDeleted = true;
                             past.TodoItem = null;
@@ -380,6 +381,7 @@ public class ServerScheduleService : IScheduleService
                 && autoTask.SourceRuleId == rid
                 && autoTask.Steps.All(s => !s.IsCompleted))
             {
+                await TaskLinkService.DetachLinkedStepsAsync(_db, Uid, autoTask.Id, now);
                 _db.ScheduleEntrySteps.RemoveRange(entry.Steps);
                 _db.TodoItems.Remove(autoTask);
                 entry.Steps.Clear();
@@ -515,12 +517,19 @@ public class ServerScheduleService : IScheduleService
             .Take(50)
             .ToListAsync();
 
+        var allLinkedIds = entries.Concat(unfinished)
+            .SelectMany(e => e.Steps.Select(s => s.TodoStep?.LinkedTodoItemId)
+                .Concat(e.TodoItem?.Steps.Select(s => s.LinkedTodoItemId) ?? []))
+            .Where(id => id.HasValue)
+            .Select(id => id!.Value);
+        var linkedMap = await TaskLinkService.LoadLinkedTaskSummariesAsync(_db, Uid, allLinkedIds);
+
         var dto = new TodayScheduleDto
         {
             Date = date,
             TimeZoneId = tzId,
-            Entries = entries.Select(e => ToEntryDto(e, tz)).ToList(),
-            Unfinished = unfinished.Select(e => ToEntryDto(e, tz)).ToList(),
+            Entries = entries.Select(e => ToEntryDto(e, tz, linkedMap)).ToList(),
+            Unfinished = unfinished.Select(e => ToEntryDto(e, tz, linkedMap)).ToList(),
         };
 
         var nowTime = TimeOnly.FromDateTime(UserTime.ToUser(DateTime.UtcNow, tz));
@@ -557,6 +566,10 @@ public class ServerScheduleService : IScheduleService
 
         var (tz, _) = await GetTzAsync();
         var now = DateTime.UtcNow;
+        var linkedIds = tasks.SelectMany(t => t.Steps)
+            .Where(s => s.LinkedTodoItemId.HasValue)
+            .Select(s => s.LinkedTodoItemId!.Value);
+        var linkedMap = await TaskLinkService.LoadLinkedTaskSummariesAsync(_db, Uid, linkedIds);
 
         return tasks
             .OrderByDescending(t => Score(t, now))
@@ -569,13 +582,24 @@ public class ServerScheduleService : IScheduleService
                 Priority = t.Priority,
                 DueDate = UserTime.ToUser(t.DueDate, tz),
                 Status = t.Status,
-                Steps = t.Steps.OrderBy(s => s.SortOrder).Select(s => new TodoStepDto
+                Steps = t.Steps.OrderBy(s => s.SortOrder).Select(s =>
                 {
-                    Id = s.Id,
-                    Title = s.Title,
-                    IsCompleted = s.IsCompleted,
-                    DueDate = UserTime.ToUser(s.DueDate, tz),
-                    SortOrder = s.SortOrder,
+                    LinkedTaskSummary? linked = null;
+                    if (s.LinkedTodoItemId is { } lid) linkedMap.TryGetValue(lid, out linked);
+                    return new TodoStepDto
+                    {
+                        Id = s.Id,
+                        Title = s.Title,
+                        IsCompleted = s.IsCompleted,
+                        DueDate = UserTime.ToUser(s.DueDate, tz),
+                        SortOrder = s.SortOrder,
+                        LinkedTodoItemId = s.LinkedTodoItemId,
+                        LinkedTaskTitle = linked?.Title,
+                        LinkedTaskStatus = linked?.Status,
+                        LinkedTaskDoneSteps = linked?.DoneSteps ?? 0,
+                        LinkedTaskTotalSteps = linked?.TotalSteps ?? 0,
+                        LinkedTaskIsArchived = linked?.IsArchived ?? false,
+                    };
                 }).ToList(),
             })
             .ToList();
@@ -743,6 +767,12 @@ public class ServerScheduleService : IScheduleService
         var step = entry.Steps.FirstOrDefault(s => s.TodoStepId == todoStepId)?.TodoStep;
         if (step is null) return null;
 
+        if (step.LinkedTodoItemId.HasValue)
+        {
+            throw new InvalidOperationException("该子步骤已关联任务，请先完成关联任务");
+        }
+
+        var prevStatus = task.Status;
         step.IsCompleted = !step.IsCompleted;
 
         // 与看板一致：勾第一个步骤把任务从「未开始」推进到「进行中」
@@ -770,6 +800,10 @@ public class ServerScheduleService : IScheduleService
         entry.UpdatedAt = now;
         task.UpdatedAt = now;
         await _db.SaveChangesAsync();
+        if (task.Status != prevStatus)
+        {
+            await TaskLinkService.SyncAfterStatusChangeAsync(_db, Uid, task.Id, now, tz);
+        }
         return await BuildTodayAsync(today, tz, tzId);
     }
 
@@ -791,8 +825,10 @@ public class ServerScheduleService : IScheduleService
         entry.CompletedAt = done ? now : null;
         entry.UpdatedAt = now;
 
+        int? changedTaskId = null;
         if (entry.TodoItem is { } task)
         {
+            var prevStatus = task.Status;
             if (done)
             {
                 task.Status = TodoStatus.Done;
@@ -803,11 +839,16 @@ public class ServerScheduleService : IScheduleService
                 task.Status = TodoStatus.InProgress;
                 task.DoneAt = null;
             }
+            if (task.Status != prevStatus) changedTaskId = task.Id;
             task.UpdatedAt = now;
             await SyncSiblingTodayEntriesAsync(today, task.Id, entry.Id, now);
         }
 
         await _db.SaveChangesAsync();
+        if (changedTaskId is { } tid)
+        {
+            await TaskLinkService.SyncAfterStatusChangeAsync(_db, Uid, tid, now, tz);
+        }
         return await BuildTodayAsync(today, tz, tzId);
     }
 
@@ -970,6 +1011,7 @@ public class ServerScheduleService : IScheduleService
 
         if (entry.TaskCreatedHere && entry.TodoItem is { } task)
         {
+            await TaskLinkService.DetachLinkedStepsAsync(_db, Uid, task.Id, DateTime.UtcNow);
             _db.TodoItems.Remove(task);
         }
 
@@ -1015,6 +1057,7 @@ public class ServerScheduleService : IScheduleService
                 && task.Status == TodoStatus.NotStarted
                 && task.Steps.All(s => !s.IsCompleted))
             {
+                await TaskLinkService.DetachLinkedStepsAsync(_db, Uid, task.Id, now);
                 _db.TodoItems.Remove(task);
                 entry.TodoItem = null;
                 entry.TodoItemId = null;
@@ -1062,6 +1105,7 @@ public class ServerScheduleService : IScheduleService
             && todayAutoTask.Id != old.TodoItemId)
         {
             // 今天这条规则自动建的新卡还没动过：撤掉它再换入昨天的旧卡，避免在看板留下孤儿卡
+            await TaskLinkService.DetachLinkedStepsAsync(_db, Uid, todayAutoTask.Id, now);
             _db.TodoItems.Remove(todayAutoTask);
             sameRuleToday.TodoItem = null;
             sameRuleToday.TodoItemId = null;
@@ -1144,13 +1188,16 @@ public class ServerScheduleService : IScheduleService
             .FirstOrDefaultAsync(e => e.Id == entryId && e.UserId == Uid);
         if (entry is null) return null;
 
+        int? frozenTaskId = null;
         if (entry.TodoItem is { } task)
         {
+            var prevStatus = task.Status;
             task.PreviousStatus = task.Status;
             task.FrozenReason = "日程未完成";
             task.FrozeAt = now;
             task.Status = TodoStatus.Frozen;
             task.UpdatedAt = now;
+            if (prevStatus != TodoStatus.Frozen) frozenTaskId = task.Id;
         }
 
         entry.HandledAt = now;
@@ -1162,6 +1209,10 @@ public class ServerScheduleService : IScheduleService
         }
 
         await _db.SaveChangesAsync();
+        if (frozenTaskId is { } tid)
+        {
+            await TaskLinkService.SyncAfterStatusChangeAsync(_db, Uid, tid, now, tz);
+        }
         return await BuildTodayAsync(today, tz, tzId);
     }
 
@@ -1177,6 +1228,7 @@ public class ServerScheduleService : IScheduleService
 
         if (entry.TodoItem is { } task)
         {
+            await TaskLinkService.DetachLinkedStepsAsync(_db, Uid, task.Id, now);
             entry.TitleSnapshot = task.Title;
             entry.IsTaskDeleted = true;
             entry.TodoItem = null;
@@ -1243,12 +1295,19 @@ public class ServerScheduleService : IScheduleService
             .OrderByDescending(e => e.Date).ThenBy(e => e.StartTime)
             .ToListAsync();
 
+        var linkedIds = entries
+            .SelectMany(e => e.Steps.Select(s => s.TodoStep?.LinkedTodoItemId)
+                .Concat(e.TodoItem?.Steps.Select(s => s.LinkedTodoItemId) ?? []))
+            .Where(id => id.HasValue)
+            .Select(id => id!.Value);
+        var linkedMap = await TaskLinkService.LoadLinkedTaskSummariesAsync(_db, Uid, linkedIds);
+
         return entries
             .GroupBy(e => e.Date)
             .Select(g => new ScheduleHistoryDto
             {
                 Date = g.Key,
-                Entries = g.Select(e => ToEntryDto(e, tz)).ToList(),
+                Entries = g.Select(e => ToEntryDto(e, tz, linkedMap)).ToList(),
             })
             .ToList();
     }
@@ -1399,7 +1458,7 @@ public class ServerScheduleService : IScheduleService
             .ToList(),
     };
 
-    private static ScheduleEntryDto ToEntryDto(ScheduleEntry e, TimeZoneInfo tz) => new()
+    private static ScheduleEntryDto ToEntryDto(ScheduleEntry e, TimeZoneInfo tz, Dictionary<int, LinkedTaskSummary> linkedMap) => new()
     {
         Id = e.Id,
         Date = e.Date,
@@ -1420,23 +1479,44 @@ public class ServerScheduleService : IScheduleService
         IsTaskDeleted = e.IsTaskDeleted,
         TaskCreatedHere = e.TaskCreatedHere,
         CompletedAt = UserTime.ToUser(e.CompletedAt, tz),
-        Steps = e.Steps.OrderBy(s => s.SortOrder).Select(s => new ScheduleEntryStepDto
+        Steps = e.Steps.OrderBy(s => s.SortOrder).Select(s =>
         {
-            Id = s.Id,
-            TodoStepId = s.TodoStepId,
-            Title = s.TodoStep?.Title ?? string.Empty,
-            IsCompleted = s.TodoStep?.IsCompleted ?? false,
-            SortOrder = s.SortOrder,
+            LinkedTaskSummary? linked = null;
+            if (s.TodoStep?.LinkedTodoItemId is { } lid) linkedMap.TryGetValue(lid, out linked);
+            return new ScheduleEntryStepDto
+            {
+                Id = s.Id,
+                TodoStepId = s.TodoStepId,
+                Title = s.TodoStep?.Title ?? string.Empty,
+                IsCompleted = s.TodoStep?.IsCompleted ?? false,
+                SortOrder = s.SortOrder,
+                LinkedTodoItemId = s.TodoStep?.LinkedTodoItemId,
+                LinkedTaskTitle = linked?.Title,
+                LinkedTaskStatus = linked?.Status,
+                LinkedTaskDoneSteps = linked?.DoneSteps ?? 0,
+                LinkedTaskTotalSteps = linked?.TotalSteps ?? 0,
+            };
         }).ToList(),
         TaskSteps = e.TodoItem is null
             ? new List<TodoStepDto>()
-            : e.TodoItem.Steps.OrderBy(s => s.SortOrder).Select(s => new TodoStepDto
+            : e.TodoItem.Steps.OrderBy(s => s.SortOrder).Select(s =>
             {
-                Id = s.Id,
-                Title = s.Title,
-                IsCompleted = s.IsCompleted,
-                DueDate = UserTime.ToUser(s.DueDate, tz),
-                SortOrder = s.SortOrder,
+                LinkedTaskSummary? linked = null;
+                if (s.LinkedTodoItemId is { } lid) linkedMap.TryGetValue(lid, out linked);
+                return new TodoStepDto
+                {
+                    Id = s.Id,
+                    Title = s.Title,
+                    IsCompleted = s.IsCompleted,
+                    DueDate = UserTime.ToUser(s.DueDate, tz),
+                    SortOrder = s.SortOrder,
+                    LinkedTodoItemId = s.LinkedTodoItemId,
+                    LinkedTaskTitle = linked?.Title,
+                    LinkedTaskStatus = linked?.Status,
+                    LinkedTaskDoneSteps = linked?.DoneSteps ?? 0,
+                    LinkedTaskTotalSteps = linked?.TotalSteps ?? 0,
+                    LinkedTaskIsArchived = linked?.IsArchived ?? false,
+                };
             }).ToList(),
     };
 

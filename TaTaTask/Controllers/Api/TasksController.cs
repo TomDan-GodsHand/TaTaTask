@@ -67,10 +67,23 @@ public sealed class TasksController(TaskApiService tasks) : ControllerBase
     [Authorize(Policy = ApiTokenDefaults.PolicyWrite)]
     public Task<TaskDto> Unarchive(int id) => tasks.UnarchiveAsync(id);
 
-    /// <summary>新增子步骤。</summary>
+    /// <summary>新增子步骤（可选关联到已有任务）。</summary>
     [HttpPost("{id:int}/steps")]
     [Authorize(Policy = ApiTokenDefaults.PolicyWrite)]
-    public Task<TaskDto> AddStep(int id, TaskStepRequest request) => tasks.AddStepAsync(id, request.Title);
+    public Task<TaskDto> AddStep(int id, TaskStepRequest request)
+        => tasks.AddStepAsync(id, request.Title, request.LinkedTaskId);
+
+    /// <summary>将子步骤关联到独立任务（传 null 表示取消关联）。</summary>
+    [HttpPut("{id:int}/steps/{stepId:int}/link")]
+    [Authorize(Policy = ApiTokenDefaults.PolicyWrite)]
+    public Task<TaskDto> LinkStep(int id, int stepId, LinkTaskStepRequest request)
+        => tasks.LinkStepAsync(id, stepId, request.LinkedTaskId);
+
+    /// <summary>将普通子步骤一键转为独立任务并自动关联。</summary>
+    [HttpPost("{id:int}/steps/{stepId:int}/promote")]
+    [Authorize(Policy = ApiTokenDefaults.PolicyWrite)]
+    public Task<TaskDto> PromoteStep(int id, int stepId)
+        => tasks.PromoteStepAsync(id, stepId);
 
     /// <summary>重命名子步骤。</summary>
     [HttpPatch("{id:int}/steps/{stepId:int}")]

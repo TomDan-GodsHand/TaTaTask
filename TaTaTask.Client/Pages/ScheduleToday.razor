@@ -179,7 +179,8 @@ else
                                 if (s.IsCompleted) { continue; }
                                 <div>
                                     <MudCheckBox T="bool" Dense="true" Value="@_pickedStepIds.Contains(s.Id)"
-                                                 ValueChanged="@((bool v) => TogglePickedStep(s.Id, v))" Label="@s.Title" />
+                                                 ValueChanged="@((bool v) => TogglePickedStep(s.Id, v))"
+                                                 Label="@StepDisplayLabel(s)" />
                                 </div>
                             }
                             <div class="d-flex justify-end mt-1" style="gap:6px;">
@@ -211,14 +212,36 @@ else
             }
             else
             {
-                @* 一次只显示一个步骤，勾完自动出下一个 *@
+                @* 一次只显示一个可勾选步骤，勾完自动出下一个；关联步骤单独显示等待状态 *@
                 @if (e.CurrentStep is { } currentStep)
                 {
+                    @if (currentStep.LinkedTodoItemId.HasValue)
+                    {
+                        <div class="d-flex align-center mt-1" style="gap:6px;">
+                            <MudIcon Icon="@Icons.Material.Filled.Link" Size="Size.Small" Color="Color.Info" />
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary" Style="flex:1; min-width:70px;">
+                                等待关联任务：@(currentStep.LinkedTaskTitle ?? currentStep.Title) · @LinkedStatusLabel(currentStep.LinkedTaskStatus, currentStep.LinkedTaskDoneSteps, currentStep.LinkedTaskTotalSteps)
+                            </MudText>
+                            <MudText Typo="Typo.caption" Class="mud-text-secondary">@e.DoneSteps/@e.TotalSteps</MudText>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="d-flex align-center mt-1" style="gap:6px;">
+                            <MudIconButton Icon="@Icons.Material.Filled.RadioButtonUnchecked" Size="Size.Small" Color="Color.Primary"
+                                           OnClick="@(() => ToggleStepAsync(e.Id, currentStep.TodoStepId))" />
+                            <MudText Typo="Typo.body2" Style="flex:1; min-width:70px;">@currentStep.Title</MudText>
+                            <MudText Typo="Typo.caption" Class="mud-text-secondary">@e.DoneSteps/@e.TotalSteps</MudText>
+                        </div>
+                    }
+                }
+                @foreach (var waitStep in e.Steps.Where(s => !s.IsCompleted && s.LinkedTodoItemId.HasValue && s.Id != e.CurrentStep?.Id).OrderBy(s => s.SortOrder))
+                {
                     <div class="d-flex align-center mt-1" style="gap:6px;">
-                        <MudIconButton Icon="@Icons.Material.Filled.RadioButtonUnchecked" Size="Size.Small" Color="Color.Primary"
-                                       OnClick="@(() => ToggleStepAsync(e.Id, currentStep.TodoStepId))" />
-                        <MudText Typo="Typo.body2" Style="flex:1; min-width:70px;">@currentStep.Title</MudText>
-                        <MudText Typo="Typo.caption" Class="mud-text-secondary">@e.DoneSteps/@e.TotalSteps</MudText>
+                        <MudIcon Icon="@Icons.Material.Filled.Link" Size="Size.Small" Class="mud-text-secondary" />
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary" Style="flex:1; min-width:70px;">
+                            等待关联任务：@(waitStep.LinkedTaskTitle ?? waitStep.Title) · @LinkedStatusLabel(waitStep.LinkedTaskStatus, waitStep.LinkedTaskDoneSteps, waitStep.LinkedTaskTotalSteps)
+                        </MudText>
                     </div>
                 }
                 @if (e.DoneSteps > 0)
@@ -230,8 +253,15 @@ else
                                 <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" Style="color:var(--mud-palette-success);" />
                                 <MudText Typo="Typo.caption" Class="mud-text-secondary"
                                          Style="text-decoration:line-through;">@s.Title</MudText>
-                                <MudIconButton Icon="@Icons.Material.Filled.Undo" Size="Size.Small"
-                                               OnClick="@(() => ToggleStepAsync(e.Id, s.TodoStepId))" />
+                                @if (s.LinkedTodoItemId.HasValue)
+                                {
+                                    <MudIcon Icon="@Icons.Material.Filled.Link" Size="Size.Small" Class="mud-text-secondary" />
+                                }
+                                else
+                                {
+                                    <MudIconButton Icon="@Icons.Material.Filled.Undo" Size="Size.Small"
+                                                   OnClick="@(() => ToggleStepAsync(e.Id, s.TodoStepId))" />
+                                }
                             </div>
                         }
                     </div>
@@ -293,7 +323,7 @@ else
                                              Value="@(s.IsCompleted || _editedStepIds.Contains(s.Id))"
                                              Disabled="@s.IsCompleted"
                                              ValueChanged="@((bool v) => ToggleEditedStep(s.Id, v, s.IsCompleted))"
-                                             Label="@s.Title" />
+                                             Label="@StepDisplayLabel(s)" />
                             </div>
                         }
                         <div class="d-flex justify-end mt-1" style="gap:6px;">
@@ -536,6 +566,26 @@ else
 
         await ApplyAsync(() => ScheduleService.PickAsync(entryId, request));
         ClosePicker();
+    }
+
+    private static string StepDisplayLabel(TodoStepDto s)
+    {
+        if (!s.LinkedTodoItemId.HasValue) return s.Title;
+        return $"{s.Title} [关联: {LinkedStatusLabel(s.LinkedTaskStatus, s.LinkedTaskDoneSteps, s.LinkedTaskTotalSteps)}]";
+    }
+
+    private static string LinkedStatusLabel(TodoStatus? status, int doneSteps, int totalSteps)
+    {
+        var label = status switch
+        {
+            TodoStatus.Done => "已完成",
+            TodoStatus.InProgress => "进行中",
+            TodoStatus.Converging => "收敛中",
+            TodoStatus.Frozen => "已冻结",
+            TodoStatus.NotStarted => "未开始",
+            _ => "已关联",
+        };
+        return totalSteps > 0 ? $"{label} {doneSteps}/{totalSteps}" : label;
     }
 
     public ValueTask DisposeAsync()

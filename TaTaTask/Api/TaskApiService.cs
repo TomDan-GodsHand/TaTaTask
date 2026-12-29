@@ -29,6 +29,9 @@ public class TaskListQuery
     /// <summary>是否只看归档任务；默认 false。传 null 表示不筛选。</summary>
     public bool? Archived { get; set; } = false;
 
+    /// <summary>为 true 时排除已被未归档父任务关联的子任务。</summary>
+    public bool? ExcludeLinked { get; set; }
+
     public DateTimeOffset? DueFrom { get; set; }
     public DateTimeOffset? DueTo { get; set; }
 
@@ -74,6 +77,12 @@ public sealed class TaskApiService
 
         if (query.Archived.HasValue)
             source = source.Where(t => t.IsArchived == query.Archived.Value);
+        if (query.ExcludeLinked == true)
+            source = source.Where(t => !_db.TodoSteps.Any(s =>
+                s.UserId == _ctx.UserId
+                && s.LinkedTodoItemId == t.Id
+                && s.TodoItem != null
+                && !s.TodoItem.IsArchived));
         if (!string.IsNullOrWhiteSpace(query.Status))
         {
             if (!ApiEnums.TryParseTodoStatus(query.Status, out var status))
@@ -112,14 +121,16 @@ public sealed class TaskApiService
         var total = await source.CountAsync(ct);
         var sorted = ApplySort(source, query.Sort);
         var items = await sorted.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+        var linkCtx = await TaskLinkService.LoadContextAsync(_db, _ctx.UserId, items, ct);
 
-        return PagedResult<TaskDto>.Create(items.Select(t => ToDto(t, tz)).ToList(), page, pageSize, total);
+        return PagedResult<TaskDto>.Create(items.Select(t => ToDto(t, tz, linkCtx)).ToList(), page, pageSize, total);
     }
 
     public async Task<TaskDto> GetAsync(int id)
     {
         var tz = await _ctx.GetTimeZoneAsync();
-        return ToDto(await GetEntityAsync(id), tz);
+        var item = await GetEntityAsync(id);
+        return await MapOneAsync(item, tz);
     }
 
     public Task<TaskDto> CreateAsync(CreateTaskRequest request)
@@ -165,7 +176,7 @@ public sealed class TaskApiService
             if (status != TodoStatus.NotStarted)
                 created = await _todos.ChangeStatusAsync(created.Id, status);
 
-            return ToDto(await GetEntityAsync(created.Id), tz);
+            return await MapOneAsync(await GetEntityAsync(created.Id), tz);
         });
 
     public Task<TaskDto> PatchAsync(int id, PatchTaskRequest request)
@@ -242,7 +253,7 @@ public sealed class TaskApiService
             item.UpdatedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync();
 
-            return ToDto(item, await _ctx.GetTimeZoneAsync());
+            return await MapOneAsync(item, await _ctx.GetTimeZoneAsync());
         });
 
     public Task DeleteAsync(int id)
@@ -262,14 +273,14 @@ public sealed class TaskApiService
                 throw ApiException.BadRequest("完成任务时不能同时重置子步骤");
 
             var updated = await _todos.ChangeStatusAsync(id, status, request.FrozenReason, request.ResetSteps);
-            return ToDto(await GetEntityAsync(updated.Id), await _ctx.GetTimeZoneAsync());
+            return await MapOneAsync(await GetEntityAsync(updated.Id), await _ctx.GetTimeZoneAsync());
         });
 
     public Task<TaskDto> ArchiveAsync(int id)
         => _commands.ExecuteAsync(async () =>
         {
             var updated = await _todos.ArchiveAsync(id);
-            return ToDto(await GetEntityAsync(updated.Id), await _ctx.GetTimeZoneAsync());
+            return await MapOneAsync(await GetEntityAsync(updated.Id), await _ctx.GetTimeZoneAsync());
         });
 
     public Task<TaskDto> UnfreezeAsync(int id) => _commands.ExecuteAsync(async () =>
@@ -277,7 +288,7 @@ public sealed class TaskApiService
             var item = await GetEntityAsync(id);
             if (item.Status != TodoStatus.Frozen) throw ApiException.Conflict("任务当前未冻结");
             await _todos.ChangeStatusAsync(id, item.PreviousStatus ?? TodoStatus.NotStarted);
-            return ToDto(await GetEntityAsync(id), await _ctx.GetTimeZoneAsync());
+            return await MapOneAsync(await GetEntityAsync(id), await _ctx.GetTimeZoneAsync());
         });
 
     public Task<TaskDto> UnarchiveAsync(int id)
@@ -290,23 +301,81 @@ public sealed class TaskApiService
 
             if (item.IsArchived)
             {
+                var now = DateTime.UtcNow;
                 item.IsArchived = false;
                 item.ArchivedAt = null;
-                item.UpdatedAt = DateTime.UtcNow;
+
+                var linkedIds = item.Steps
+                    .Where(s => s.LinkedTodoItemId.HasValue)
+                    .Select(s => s.LinkedTodoItemId!.Value)
+                    .Distinct()
+                    .ToList();
+                var statusDemoted = false;
+                if (linkedIds.Count > 0)
+                {
+                    var linkedStatuses = await _db.TodoItems.AsNoTracking()
+                        .Where(t => t.UserId == _ctx.UserId && linkedIds.Contains(t.Id))
+                        .Select(t => new { t.Id, t.Status })
+                        .ToDictionaryAsync(t => t.Id, t => t.Status);
+
+                    foreach (var step in item.Steps.Where(s => s.LinkedTodoItemId.HasValue))
+                    {
+                        if (linkedStatuses.TryGetValue(step.LinkedTodoItemId!.Value, out var linkedStatus))
+                        {
+                            step.IsCompleted = linkedStatus == TodoStatus.Done;
+                        }
+                    }
+
+                    if (item.Status == TodoStatus.Done && item.Steps.Any(s => !s.IsCompleted))
+                    {
+                        item.Status = TodoStatus.InProgress;
+                        item.DoneAt = null;
+                        statusDemoted = true;
+                    }
+                }
+
+                item.UpdatedAt = now;
                 await _db.SaveChangesAsync();
+                if (statusDemoted)
+                {
+                    await TaskLinkService.SyncAfterStatusChangeAsync(_db, _ctx.UserId, item.Id, now, tz);
+                }
             }
 
-            return ToDto(item, tz);
+            return await MapOneAsync(item, tz);
         });
 
-    public Task<TaskDto> AddStepAsync(int id, string title)
+    public Task<TaskDto> AddStepAsync(int id, string title, int? linkedTaskId = null)
         => _commands.ExecuteAsync(async () =>
         {
             var task = await GetEntityAsync(id);
             if (task.Steps.Count >= 100) throw ApiException.BadRequest("子步骤最多 100 个");
             var updated = await _todos.AddStepAsync(id, ValidateTitle(title))
                 ?? throw ApiException.NotFound("任务不存在");
-            return ToDto(await GetEntityAsync(updated.Id), await _ctx.GetTimeZoneAsync());
+            if (linkedTaskId.HasValue)
+            {
+                var addedStep = updated.Steps.OrderByDescending(s => s.Id).FirstOrDefault()
+                    ?? throw ApiException.NotFound("子步骤不存在");
+                updated = await _todos.LinkStepAsync(id, addedStep.Id, linkedTaskId.Value)
+                    ?? throw ApiException.NotFound("任务或子步骤不存在");
+            }
+            return await MapOneAsync(await GetEntityAsync(updated.Id), await _ctx.GetTimeZoneAsync());
+        });
+
+    public Task<TaskDto> LinkStepAsync(int id, int stepId, int? linkedTaskId)
+        => _commands.ExecuteAsync(async () =>
+        {
+            var updated = await _todos.LinkStepAsync(id, stepId, linkedTaskId)
+                ?? throw ApiException.NotFound("任务或子步骤不存在");
+            return await MapOneAsync(await GetEntityAsync(updated.Id), await _ctx.GetTimeZoneAsync());
+        });
+
+    public Task<TaskDto> PromoteStepAsync(int id, int stepId)
+        => _commands.ExecuteAsync(async () =>
+        {
+            var updated = await _todos.PromoteStepToTaskAsync(id, stepId)
+                ?? throw ApiException.NotFound("任务或子步骤不存在");
+            return await MapOneAsync(await GetEntityAsync(updated.Id), await _ctx.GetTimeZoneAsync());
         });
 
     public Task<TaskDto> UpdateStepAsync(int id, int stepId, string title)
@@ -314,7 +383,7 @@ public sealed class TaskApiService
         {
             var updated = await _todos.UpdateStepAsync(id, stepId, ValidateTitle(title))
                 ?? throw ApiException.NotFound("任务或子步骤不存在");
-            return ToDto(await GetEntityAsync(updated.Id), await _ctx.GetTimeZoneAsync());
+            return await MapOneAsync(await GetEntityAsync(updated.Id), await _ctx.GetTimeZoneAsync());
         });
 
     public Task<TaskDto> DeleteStepAsync(int id, int stepId)
@@ -322,7 +391,7 @@ public sealed class TaskApiService
         {
             var updated = await _todos.DeleteStepAsync(id, stepId)
                 ?? throw ApiException.NotFound("任务或子步骤不存在");
-            return ToDto(await GetEntityAsync(updated.Id), await _ctx.GetTimeZoneAsync());
+            return await MapOneAsync(await GetEntityAsync(updated.Id), await _ctx.GetTimeZoneAsync());
         });
 
     public Task<TaskDto> ToggleStepAsync(int id, int stepId)
@@ -330,7 +399,7 @@ public sealed class TaskApiService
         {
             var updated = await _todos.ToggleStepAsync(id, stepId)
                 ?? throw ApiException.NotFound("任务或子步骤不存在");
-            return ToDto(await GetEntityAsync(updated.Id), await _ctx.GetTimeZoneAsync());
+            return await MapOneAsync(await GetEntityAsync(updated.Id), await _ctx.GetTimeZoneAsync());
         });
 
     public Task<TaskDto> SetStepCompletionAsync(int id, int stepId, bool completed)
@@ -342,6 +411,9 @@ public sealed class TaskApiService
             var step = task.Steps.FirstOrDefault(s => s.Id == stepId)
                 ?? throw ApiException.NotFound("子步骤不存在");
 
+            if (step.LinkedTodoItemId.HasValue)
+                throw ApiException.Conflict("该子步骤已关联任务，不能手动修改完成状态，请变更关联任务状态");
+
             if (step.IsCompleted != completed)
             {
                 step.IsCompleted = completed;
@@ -351,7 +423,7 @@ public sealed class TaskApiService
                 await _db.SaveChangesAsync();
             }
 
-            return ToDto(task, await _ctx.GetTimeZoneAsync());
+            return await MapOneAsync(task, await _ctx.GetTimeZoneAsync());
         });
 
     public Task ReorderStepsAsync(int id, List<int> stepIds)
@@ -408,7 +480,13 @@ public sealed class TaskApiService
             .FirstOrDefaultAsync(t => t.Id == id && t.UserId == _ctx.UserId)
             ?? throw ApiException.NotFound("任务不存在");
 
-    private static TaskDto ToDto(TodoItem t, TimeZoneInfo tz) => new()
+    private async Task<TaskDto> MapOneAsync(TodoItem item, TimeZoneInfo tz)
+    {
+        var linkCtx = await TaskLinkService.LoadContextAsync(_db, _ctx.UserId, [item]);
+        return ToDto(item, tz, linkCtx);
+    }
+
+    private static TaskDto ToDto(TodoItem t, TimeZoneInfo tz, TaskLinkContext linkCtx) => new()
     {
         Id = t.Id,
         Title = t.Title,
@@ -429,13 +507,35 @@ public sealed class TaskApiService
         FrozeAt = ApiTime.ToOffset(t.FrozeAt, tz),
         SourceRuleId = t.SourceRuleId,
         SourceRuleTitle = t.SourceRule?.Title,
-        Steps = t.Steps.OrderBy(s => s.SortOrder).Select(s => new TaskStepDto
+        ReferencedBy = linkCtx.ReferencedBy.TryGetValue(t.Id, out var refs)
+            ? refs.Select(r => new TaskLinkRefDto
+            {
+                TaskId = r.TodoItemId,
+                Title = r.Title,
+                Status = ApiEnums.StatusName(r.Status),
+                IsArchived = r.IsArchived,
+                StepId = r.StepId,
+                StepTitle = r.StepTitle,
+            }).ToList()
+            : new(),
+        Steps = t.Steps.OrderBy(s => s.SortOrder).Select(s =>
         {
-            Id = s.Id,
-            Title = s.Title,
-            IsCompleted = s.IsCompleted,
-            DueDate = ApiTime.ToOffset(s.DueDate, tz),
-            SortOrder = s.SortOrder,
+            LinkedTaskSummary? linked = null;
+            if (s.LinkedTodoItemId is { } lid) linkCtx.LinkedTasks.TryGetValue(lid, out linked);
+            return new TaskStepDto
+            {
+                Id = s.Id,
+                Title = s.Title,
+                IsCompleted = s.IsCompleted,
+                DueDate = ApiTime.ToOffset(s.DueDate, tz),
+                SortOrder = s.SortOrder,
+                LinkedTaskId = s.LinkedTodoItemId,
+                LinkedTaskTitle = linked?.Title,
+                LinkedTaskStatus = linked is null ? null : ApiEnums.StatusName(linked.Status),
+                LinkedTaskDoneSteps = linked?.DoneSteps ?? 0,
+                LinkedTaskTotalSteps = linked?.TotalSteps ?? 0,
+                LinkedTaskIsArchived = linked?.IsArchived ?? false,
+            };
         }).ToList(),
     };
 

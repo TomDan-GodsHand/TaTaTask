@@ -125,6 +125,12 @@ public class ScheduleEntryStepApiDto
     public string Title { get; set; } = string.Empty;
     public bool IsCompleted { get; set; }
     public int SortOrder { get; set; }
+
+    public int? LinkedTaskId { get; set; }
+    public string? LinkedTaskTitle { get; set; }
+    public string? LinkedTaskStatus { get; set; }
+    public int LinkedTaskDoneSteps { get; set; }
+    public int LinkedTaskTotalSteps { get; set; }
 }
 
 /// <summary>今日日程整体。</summary>

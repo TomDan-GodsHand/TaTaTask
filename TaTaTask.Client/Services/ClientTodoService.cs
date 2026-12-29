@@ -59,7 +59,13 @@ public class ClientTodoService : ITodoService
     public async Task<TodoItemDto?> ToggleStepAsync(int todoId, int stepId)
     {
         var resp = await _http.PostAsync($"api/todos/{todoId}/steps/{stepId}/toggle", null);
-        return resp.IsSuccessStatusCode ? await resp.Content.ReadFromJsonAsync<TodoItemDto>() : null;
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        if (!resp.IsSuccessStatusCode)
+        {
+            var msg = (await resp.Content.ReadAsStringAsync()).Trim().Trim('"');
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(msg) ? "操作失败" : msg);
+        }
+        return await resp.Content.ReadFromJsonAsync<TodoItemDto>();
     }
 
     public async Task<TodoItemDto?> DeleteStepAsync(int todoId, int stepId)
@@ -109,5 +115,29 @@ public class ClientTodoService : ITodoService
     public async Task ReorderStepsAsync(int todoId, List<int> stepIds)
     {
         await _http.PutAsJsonAsync($"api/todos/{todoId}/steps/reorder", new StepReorderRequest { StepIds = stepIds });
+    }
+
+    public async Task<TodoItemDto?> LinkStepAsync(int todoId, int stepId, int? linkedTodoItemId)
+    {
+        var resp = await _http.PutAsJsonAsync($"api/todos/{todoId}/steps/{stepId}/link", new LinkStepRequest { LinkedTodoItemId = linkedTodoItemId });
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        if (!resp.IsSuccessStatusCode)
+        {
+            var msg = (await resp.Content.ReadAsStringAsync()).Trim().Trim('"');
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(msg) ? "关联失败" : msg);
+        }
+        return await resp.Content.ReadFromJsonAsync<TodoItemDto>();
+    }
+
+    public async Task<TodoItemDto?> PromoteStepToTaskAsync(int todoId, int stepId)
+    {
+        var resp = await _http.PostAsync($"api/todos/{todoId}/steps/{stepId}/promote", null);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        if (!resp.IsSuccessStatusCode)
+        {
+            var msg = (await resp.Content.ReadAsStringAsync()).Trim().Trim('"');
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(msg) ? "转为任务失败" : msg);
+        }
+        return await resp.Content.ReadFromJsonAsync<TodoItemDto>();
     }
 }

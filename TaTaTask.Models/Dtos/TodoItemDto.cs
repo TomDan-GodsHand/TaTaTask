@@ -27,6 +27,19 @@ public class TodoItemDto
     public string? SourceRuleTitle { get; set; }
 
     public List<TodoStepDto> Steps { get; set; } = new();
+
+    /// <summary>反向引用：哪些父任务的步骤关联到了本任务。</summary>
+    public List<TodoLinkRefDto> ReferencedBy { get; set; } = new();
+}
+
+public class TodoLinkRefDto
+{
+    public int TodoItemId { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public TodoStatus Status { get; set; }
+    public bool IsArchived { get; set; }
+    public int StepId { get; set; }
+    public string StepTitle { get; set; } = string.Empty;
 }
 
 public class TodoStepDto
@@ -36,4 +49,11 @@ public class TodoStepDto
     public bool IsCompleted { get; set; }
     public DateTime? DueDate { get; set; }
     public int SortOrder { get; set; }
+
+    public int? LinkedTodoItemId { get; set; }
+    public string? LinkedTaskTitle { get; set; }
+    public TodoStatus? LinkedTaskStatus { get; set; }
+    public int LinkedTaskDoneSteps { get; set; }
+    public int LinkedTaskTotalSteps { get; set; }
+    public bool LinkedTaskIsArchived { get; set; }
 }

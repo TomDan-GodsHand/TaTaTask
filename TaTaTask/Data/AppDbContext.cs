@@ -73,6 +73,12 @@ public class AppDbContext : DbContext
         {
             entity.Property(s => s.Title).HasMaxLength(200).IsRequired();
             entity.HasIndex(s => s.TodoItemId);
+            entity.HasIndex(s => s.LinkedTodoItemId);
+
+            entity.HasOne(s => s.LinkedTodoItem)
+                .WithMany(t => t.ReferencingSteps)
+                .HasForeignKey(s => s.LinkedTodoItemId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<FeedbackItem>(entity =>
